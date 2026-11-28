@@ -55,6 +55,7 @@ class MusicManager: ObservableObject {
     @Published var isFavoriteTrack: Bool = false
 
     private var artworkData: Data? = nil
+    private var lyricsRequestID = UUID()
 
     // Store last values at the time artwork was changed
     private var lastArtworkTitle: String = "I'm Handsome"
@@ -341,66 +342,53 @@ class MusicManager: ObservableObject {
     }
 
     // MARK: - Lyrics
+    @MainActor
+    func refreshLyricsForCurrentTrack() {
+        fetchLyricsIfAvailable(bundleIdentifier: bundleIdentifier, title: songTitle, artist: artistName)
+    }
+
+    @MainActor
     private func fetchLyricsIfAvailable(bundleIdentifier: String?, title: String, artist: String) {
-        guard Defaults[.enableLyrics], !title.isEmpty else {
-            DispatchQueue.main.async {
-                self.isFetchingLyrics = false
-                self.currentLyrics = ""
-            }
+        let requestID = UUID()
+        lyricsRequestID = requestID
+        currentLyrics = ""
+        syncedLyrics = []
+        guard Defaults[.enableLyrics], !title.isEmpty, title != "I'm Handsome" else {
+            isFetchingLyrics = false
             return
         }
-
-        // Prefer native Apple Music lyrics when available
-        if let bundleIdentifier = bundleIdentifier, bundleIdentifier.contains("com.apple.Music") {
-            Task { @MainActor in
-                let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music")
-                guard !runningApps.isEmpty else {
-                    await self.fetchLyricsFromWeb(title: title, artist: artist)
+        isFetchingLyrics = true
+        Task { @MainActor in
+            if bundleIdentifier?.contains("com.apple.Music") == true,
+               !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty {
+                let script = """
+                tell application "Music"
+                    if it is running then
+                        if player state is playing or player state is paused then
+                            try
+                                set l to lyrics of current track
+                                if l is missing value then
+                                    return ""
+                                else
+                                    return l
+                                end if
+                            on error
+                                return ""
+                            end try
+                        end if
+                    end if
+                    return ""
+                end tell
+                """
+                let result = try? await AppleScriptHelper.execute(script)
+                guard self.lyricsRequestID == requestID, Defaults[.enableLyrics] else { return }
+                if let lyrics = result?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !lyrics.isEmpty {
+                    self.currentLyrics = lyrics
+                    self.isFetchingLyrics = false
                     return
                 }
-
-                self.isFetchingLyrics = true
-                self.currentLyrics = ""
-                do {
-                    let script = """
-                    tell application \"Music\"
-                        if it is running then
-                            if player state is playing or player state is paused then
-                                try
-                                    set l to lyrics of current track
-                                    if l is missing value then
-                                        return \"\"
-                                    else
-                                        return l
-                                    end if
-                                on error
-                                    return \"\"
-                                end try
-                            else
-                                return \"\"
-                            end if
-                        else
-                            return \"\"
-                        end if
-                    end tell
-                    """
-                    if let result = try await AppleScriptHelper.execute(script), let lyricsString = result.stringValue, !lyricsString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.currentLyrics = lyricsString.trimmingCharacters(in: .whitespacesAndNewlines)
-                        self.isFetchingLyrics = false
-                        self.syncedLyrics = []
-                        return
-                    }
-                } catch {
-                    // fall through to web lookup
-                }
-                await self.fetchLyricsFromWeb(title: title, artist: artist)
             }
-        } else {
-            Task { @MainActor in
-                self.isFetchingLyrics = true
-                self.currentLyrics = ""
-                await self.fetchLyricsFromWeb(title: title, artist: artist)
-            }
+            await self.fetchLyricsFromWeb(title: title, artist: artist, requestID: requestID)
         }
     }
 
@@ -411,7 +399,7 @@ class MusicManager: ObservableObject {
     }
 
     @MainActor
-    private func fetchLyricsFromWeb(title: String, artist: String) async {
+    private func fetchLyricsFromWeb(title: String, artist: String, requestID: UUID) async {
         let cleanTitle = normalizedQuery(title)
         let cleanArtist = normalizedQuery(artist)
         guard let encodedTitle = cleanTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
@@ -430,6 +418,7 @@ class MusicManager: ObservableObject {
         }
         do {
             let (data, response) = try await URLSession.shared.data(from: url)
+            guard lyricsRequestID == requestID, Defaults[.enableLyrics] else { return }
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 self.currentLyrics = ""
                 self.isFetchingLyrics = false
@@ -454,6 +443,7 @@ class MusicManager: ObservableObject {
                 self.syncedLyrics = []
             }
         } catch {
+            guard lyricsRequestID == requestID, Defaults[.enableLyrics] else { return }
             self.currentLyrics = ""
             self.isFetchingLyrics = false
             self.syncedLyrics = []

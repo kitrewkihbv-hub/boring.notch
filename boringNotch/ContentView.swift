@@ -632,7 +632,8 @@ struct ContentView: View {
             vm.close()
         }
         let inset = dynamicIslandTopInset(screenUUID: vm.screenUUID)
-        let hotArea = CGRect(x: screen.midX - 190, y: screen.maxY - 14, width: 380, height: 14)
+        let hoverHeight: CGFloat = Defaults[.extendHoverArea] ? 25 : 14
+        let hotArea = CGRect(x: screen.midX - 190, y: screen.maxY - hoverHeight, width: 380, height: hoverHeight)
         let pillArea = CGRect(x: screen.midX - 160, y: screen.maxY - inset - 37, width: 320, height: 37)
         if !hotArea.contains(location) && !pillArea.contains(location) {
             hoverTask = Task { @MainActor in

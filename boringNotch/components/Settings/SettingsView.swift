@@ -262,8 +262,14 @@ struct GeneralSettings: View {
                     }
                 }
             } header: {
-                Text("Notch sizing")
+                Text("Notch sizing (classic home)")
+            } footer: {
+                if dynamicIslandStyle {
+                    Text("The island sizes itself around the display and camera notch.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
+            .disabled(dynamicIslandStyle)
 
             NotchBehaviour()
 
@@ -338,8 +344,7 @@ struct GeneralSettings: View {
             Defaults.Toggle(key: .enableHaptics) {
                     Text("Enable haptic feedback")
             }
-            Toggle("Remember last tab (classic home)", isOn: $coordinator.openLastTabByDefault)
-                .disabled(dynamicIslandStyle)
+            Toggle(dynamicIslandStyle ? "Remember last island page" : "Remember last tab", isOn: $coordinator.openLastTabByDefault)
             if openNotchOnHover && !dynamicIslandStyle {
                 Slider(value: $minimumHoverDuration, in: 0...1, step: 0.1) {
                     HStack {
@@ -787,15 +792,19 @@ struct Media: View {
                 MusicSlotConfigurationView()
                 Defaults.Toggle(key: .enableLyrics) {
                     HStack {
-                        Text("Show lyrics below artist name (classic home)")
+                        Text("Show lyrics below artist name")
                         customBadge(text: "Beta")
                     }
                 }
-                .disabled(dynamicIslandStyle)
+                .onChange(of: enableLyrics) { _, _ in musicManager.refreshLyricsForCurrentTrack() }
+                if enableLyrics {
+                    Text("Lyrics may be requested from LRCLIB using the track title and artist when unavailable from Apple Music.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             } header: {
                 Text("Media controls")
             }  footer: {
-                Text("Choose up to five controls for both player layouts. Shuffle, repeat, volume, favorite and seeking depend on the selected media app and its supported commands. Volume and favorite are available only for supported apps. Lyrics are available in classic home.")
+                Text("Choose up to five controls for both player layouts. Shuffle, repeat, volume, favorite and seeking depend on the selected media app and its supported commands. Volume and favorite are available only for supported apps.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -825,7 +834,7 @@ struct CalendarSettings: View {
     var body: some View {
         Form {
             if dynamicIslandStyle {
-                Text("Calendar content is shown in the classic home, not the Dynamic Island home.")
+                Text("Enable the calendar to add a calendar and reminders page to the island. Calendar and Reminders access is controlled in macOS Privacy settings.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Defaults.Toggle(key: .showCalendar) {
@@ -1291,7 +1300,7 @@ struct Appearance: View {
                 Defaults.Toggle(key: .dynamicIslandStyle) {
                     Text("iPhone-style Dynamic Island home")
                 }
-                Text("Both layouts support custom media controls. Calendar, camera and lyrics use the classic home.")
+                Text("The island uses pages for media, clock, Shelf and enabled calendar or mirror features.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("Always show tabs (classic home)", isOn: $coordinator.alwaysShowTabs)
@@ -1306,16 +1315,13 @@ struct Appearance: View {
 
             Section {
                 Defaults.Toggle(key: .coloredSpectrogram) {
-                    Text("Colored spectrogram (classic home)")
+                    Text("Colored spectrogram")
                 }
-                .disabled(dynamicIslandStyle)
                 Defaults
-                    .Toggle("Player tinting (classic home)", key: .playerColorTinting)
-                    .disabled(dynamicIslandStyle)
+                    .Toggle("Player tinting", key: .playerColorTinting)
                 Defaults.Toggle(key: .lightingEffect) {
-                    Text("Enable blur effect behind album art (classic home)")
+                    Text("Enable blur effect behind album art")
                 }
-                .disabled(dynamicIslandStyle)
                 Picker("Slider color", selection: $sliderColor) {
                     ForEach(SliderColorEnum.allCases, id: \.self) { option in
                         Text(option.rawValue)
@@ -1501,16 +1507,15 @@ struct Appearance: View {
 
             Section {
                 Defaults.Toggle(key: .showMirror) {
-                    Text("Enable boring mirror (classic home)")
+                    Text("Enable boring mirror")
                 }
-                    .disabled(dynamicIslandStyle || !checkVideoInput())
-                Picker("Mirror shape (classic home)", selection: $mirrorShape) {
+                    .disabled(!checkVideoInput())
+                Picker("Mirror shape", selection: $mirrorShape) {
                     Text("Circle")
                         .tag(MirrorShapeEnum.circle)
                     Text("Square")
                         .tag(MirrorShapeEnum.rectangle)
                 }
-                .disabled(dynamicIslandStyle)
                 Defaults.Toggle(key: .showNotHumanFace) {
                     Text("Show cool face animation while inactive")
                 }

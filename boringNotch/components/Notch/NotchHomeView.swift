@@ -9,6 +9,7 @@
 import AVFoundation
 import Combine
 import Defaults
+import EventKit
 import SwiftUI
 import UserNotifications
 
@@ -613,12 +614,13 @@ private struct IslandHitShape: Shape {
     let height: CGFloat
     let top: CGFloat
     let cornerRadius: CGFloat
+    let hoverHeight: CGFloat
     let visible: Bool
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
         path.addRect(CGRect(x: rect.midX - min(380, rect.width) / 2,
-                            y: rect.minY, width: min(380, rect.width), height: 14))
+                            y: rect.minY, width: min(380, rect.width), height: hoverHeight))
         if visible {
             let island = CGRect(x: rect.midX - width / 2, y: rect.minY + top,
                                 width: width, height: height)
@@ -637,6 +639,12 @@ struct DynamicIslandSurface: View {
     @ObservedObject private var timer = IslandTimer.shared
     @Default(.showNotHumanFace) private var showFace
     @Default(.showPowerStatusNotifications) private var showPowerNotifications
+    @Default(.enableShadow) private var enableShadow
+    @Default(.cornerRadiusScaling) private var cornerRadiusScaling
+    @Default(.extendHoverArea) private var extendHoverArea
+    @Default(.coloredSpectrogram) private var coloredSpectrogram
+    @Default(.inlineHUD) private var inlineHUD
+    @Default(.sneakPeekStyles) private var sneakPeekStyle
     let isHovering: Bool
 
     private enum CompactMode { case idle, music, timer, battery, hud, download, face }
@@ -649,7 +657,9 @@ struct DynamicIslandSurface: View {
             return .battery
         }
         if coordinator.expandingView.show && coordinator.expandingView.type == .download { return .download }
-        if music.isPlaying && coordinator.musicLiveActivityEnabled && !vm.hideOnClosed { return .music }
+        let musicPeek = (coordinator.sneakPeek.show && coordinator.sneakPeek.type == .music)
+            || (coordinator.expandingView.show && coordinator.expandingView.type == .music)
+        if !vm.hideOnClosed && ((coordinator.musicLiveActivityEnabled && (music.isPlaying || !music.isPlayerIdle)) || musicPeek) { return .music }
         if timer.hasTimer && !vm.hideOnClosed { return .timer }
         if showFace && !vm.hideOnClosed { return .face }
         return .idle
@@ -664,19 +674,20 @@ struct DynamicIslandSurface: View {
         if expanded { return 396 * openScale }
         switch mode {
         case .idle: return 126
-        case .music: return 320
+        case .music: return !coordinator.musicLiveActivityEnabled && sneakPeekStyle == .inline ? 250 : 320
         case .battery, .download: return 226
         case .timer: return 190
-        case .hud: return 250
+        case .hud: return inlineHUD ? 220 : 250
         case .face: return 160
         }
     }
-    private var cornerRadius: CGFloat { expanded ? 46 * openScale : 18.5 }
+    private var cornerRadius: CGFloat { expanded ? (cornerRadiusScaling ? 46 : 28) * openScale : 18.5 }
+    private var hoverHeight: CGFloat { extendHoverArea ? 25 : 14 }
     private var spring: Animation { reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.62, dampingFraction: 0.78) }
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.clear.frame(width: 380, height: 14)
+            Color.clear.frame(width: 380, height: hoverHeight)
             island
                 .padding(.top, topInset)
                 .opacity(isVisible ? 1 : 0)
@@ -685,7 +696,7 @@ struct DynamicIslandSurface: View {
                 .allowsHitTesting(isVisible)
         }
         .frame(width: max(380, islandWidth), height: topInset + islandHeight, alignment: .top)
-        .contentShape(IslandHitShape(width: islandWidth, height: islandHeight, top: topInset, cornerRadius: cornerRadius, visible: isVisible))
+        .contentShape(IslandHitShape(width: islandWidth, height: islandHeight, top: topInset, cornerRadius: cornerRadius, hoverHeight: hoverHeight, visible: isVisible))
         .animation(spring, value: vm.notchState)
         .animation(spring, value: mode)
         .animation(isVisible ? spring : .easeIn(duration: 0.28), value: isVisible)
@@ -719,7 +730,7 @@ struct DynamicIslandSurface: View {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .stroke(.white.opacity(expanded ? 0.10 : 0.07), lineWidth: 0.5))
-            .shadow(color: .black.opacity(expanded ? 0.55 : 0.28), radius: expanded ? 20 : 9, y: expanded ? 12 : 6)
+            .shadow(color: enableShadow ? .black.opacity(expanded ? 0.55 : 0.28) : .clear, radius: expanded ? 20 : 9, y: expanded ? 12 : 6)
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .simultaneousGesture(TapGesture().onEnded {
                 if !expanded {
@@ -744,7 +755,7 @@ struct DynamicIslandSurface: View {
                         .foregroundStyle(.white.opacity(0.55)).fixedSize()
                         .accessibilityLabel("Time remaining \(compactRemaining(at: context.date))")
                 }
-                IslandEqualizer(isPlaying: music.isPlaying)
+                IslandEqualizer(isPlaying: music.isPlaying, color: coloredSpectrogram ? Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6) : .white)
             }.padding(.leading, 6).padding(.trailing, 12)
         case .timer:
             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -873,6 +884,7 @@ private struct IslandMarqueeTitle: View {
 private struct IslandEqualizer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isPlaying: Bool
+    var color: Color = .white
     private let heights: [CGFloat] = [7, 13, 20, 13, 7]
 
     var body: some View {
@@ -883,7 +895,7 @@ private struct IslandEqualizer: View {
                     let variation = isPlaying && !reduceMotion
                         ? 0.55 + 0.45 * (sin(time * 5.2 + Double(index) * 1.25) + 1) / 2
                         : 1.0
-                    Capsule().fill(.white.opacity(isPlaying ? 0.42 : 0.25))
+                    Capsule().fill(color.opacity(isPlaying ? 0.7 : 0.25))
                         .frame(width: 3.5, height: max(3.5, heights[index] * CGFloat(variation)))
                 }
             }
@@ -1173,7 +1185,17 @@ struct DynamicIslandHomeView: View {
     @ObservedObject private var battery = BatteryStatusViewModel.shared
     @ObservedObject private var coordinator = BoringViewCoordinator.shared
     @ObservedObject private var timer = IslandTimer.shared
+    @ObservedObject private var calendar = CalendarManager.shared
+    @ObservedObject private var webcam = WebcamManager.shared
     @Default(.boringShelf) private var shelfEnabled
+    @Default(.showCalendar) private var showCalendar
+    @Default(.showMirror) private var showMirror
+    @Default(.enableLyrics) private var enableLyrics
+    @Default(.playerColorTinting) private var playerColorTinting
+    @Default(.lightingEffect) private var lightingEffect
+    @Default(.coloredSpectrogram) private var coloredSpectrogram
+    @Default(.showOpenNotchHUD) private var showOpenHUD
+    @AppStorage("islandLastPage") private var lastPage = "home"
     @Default(.musicControlSlots) private var islandSlots
     @Default(.sliderColor) private var sliderColor
     @Default(.showBatteryIndicator) private var showBatteryIndicator
@@ -1188,7 +1210,7 @@ struct DynamicIslandHomeView: View {
     @State private var customHours = 0
     @State private var customMinutes = 5
     @State private var customSeconds = 0
-    private enum Page { case music, home, shelf }
+    private enum Page: String { case music, home, shelf, calendar, mirror }
     private var hasMedia: Bool {
         // A paused track remains controllable after the compact activity goes idle.
         music.isPlaying || (!music.songTitle.isEmpty && music.songTitle != "I'm Handsome")
@@ -1210,16 +1232,34 @@ struct DynamicIslandHomeView: View {
                     homePage.transition(islandContentTransition)
                 case .shelf:
                     shelfPage.transition(islandContentTransition)
+                case .calendar:
+                    calendarPage.transition(islandContentTransition)
+                case .mirror:
+                    mirrorPage.transition(islandContentTransition)
                 }
             }
             .padding(.horizontal, 24)
             .padding(.top, 18)
             .padding(.bottom, 28)
             footer.padding(.bottom, 4)
+            if showOpenHUD && coordinator.sneakPeek.show && isHUDType {
+                OpenNotchHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon)
+                    .padding(.top, 8).padding(.trailing, 20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .transition(.opacity)
+            }
         }
         .frame(width: 396, height: 186)
         .foregroundStyle(.white)
-        .onAppear { page = coordinator.currentView == .shelf && shelfEnabled ? .shelf : (hasMedia ? .music : .home) }
+        .onAppear {
+            if coordinator.currentView == .shelf && shelfEnabled {
+                page = .shelf
+            } else if coordinator.openLastTabByDefault, let saved = Page(rawValue: lastPage), pageAvailable(saved) {
+                page = saved
+            } else {
+                page = hasMedia ? .music : .home
+            }
+        }
         .onChange(of: coordinator.currentView) { _, view in
             withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
                 if view == .shelf && shelfEnabled { page = .shelf }
@@ -1229,6 +1269,15 @@ struct DynamicIslandHomeView: View {
         .onChange(of: shelfEnabled) { _, enabled in
             if !enabled && page == .shelf { selectPage(.home) }
         }
+        .onChange(of: showCalendar) { _, enabled in
+            if !enabled && page == .calendar { selectPage(.home) }
+        }
+        .onChange(of: showMirror) { _, enabled in
+            if !enabled && page == .mirror { selectPage(.home) }
+        }
+        .onChange(of: webcam.cameraAvailable) { _, available in
+            if !available && page == .mirror { selectPage(.home) }
+        }
         .alert("Island timer", isPresented: Binding(
             get: { timer.errorMessage != nil },
             set: { if !$0 { timer.errorMessage = nil } }
@@ -1237,6 +1286,55 @@ struct DynamicIslandHomeView: View {
         } message: {
             Text(timer.errorMessage ?? "")
         }
+    }
+
+    private var isHUDType: Bool {
+        switch coordinator.sneakPeek.type {
+        case .volume, .brightness, .backlight, .mic: return true
+        default: return false
+        }
+    }
+
+    private func pageAvailable(_ target: Page) -> Bool {
+        switch target {
+        case .shelf: return shelfEnabled
+        case .calendar: return showCalendar
+        case .mirror: return showMirror && webcam.cameraAvailable
+        default: return true
+        }
+    }
+
+    private var calendarPage: some View {
+        Group {
+            if calendar.calendarAuthorizationStatus == .fullAccess || calendar.reminderAuthorizationStatus == .fullAccess {
+                CalendarView()
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "calendar").font(.system(size: 22))
+                    Text("Allow calendar or reminders access to see events.").font(.system(size: 12)).foregroundStyle(.gray)
+                    Button("Set up access") {
+                        Task {
+                            await calendar.checkCalendarAuthorization()
+                            await calendar.checkReminderAuthorization()
+                        }
+                    }.buttonStyle(.bordered)
+                    Button("Open Settings") { SettingsWindowController.shared.showWindow() }
+                        .font(.caption)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private var mirrorPage: some View {
+        HStack(spacing: 18) {
+            CameraPreviewView(webcamManager: webcam).frame(width: 118, height: 118)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Mirror").font(.system(size: 16, weight: .semibold))
+                Text("Click the preview to turn the camera on or off. After granting access, click again to start.")
+                    .font(.system(size: 12)).foregroundStyle(.gray)
+            }
+            Spacer(minLength: 0)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptyMediaPage: some View {
@@ -1260,15 +1358,29 @@ struct DynamicIslandHomeView: View {
                 Button { music.openMusicApp() } label: {
                     Image(nsImage: music.albumArt).resizable().aspectRatio(contentMode: .fill)
                         .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 14))
+                        .background {
+                            if lightingEffect {
+                                Image(nsImage: music.albumArt).resizable().aspectRatio(contentMode: .fill)
+                                    .frame(width: 64, height: 64).blur(radius: 12).opacity(0.4)
+                            }
+                        }
                 }.buttonStyle(IslandPressStyle()).help("Open media app")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(music.songTitle.isEmpty || music.songTitle == "I'm Handsome" ? "Now Playing" : music.songTitle)
                         .font(.system(size: 17, weight: .semibold)).lineLimit(1)
                     Text(music.artistName.isEmpty ? music.album : music.artistName)
-                        .font(.system(size: 14)).foregroundStyle(.gray).lineLimit(1)
+                        .font(.system(size: 14))
+                        .foregroundStyle(playerColorTinting ? Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6) : .gray)
+                        .lineLimit(1)
+                    if enableLyrics {
+                        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                            Text(lyricText(at: context.date)).font(.system(size: 11))
+                                .foregroundStyle(.gray).lineLimit(1)
+                        }
+                    }
                 }
                 Spacer(minLength: 2)
-                IslandEqualizer(isPlaying: music.isPlaying)
+                IslandEqualizer(isPlaying: music.isPlaying, color: coloredSpectrogram ? Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6) : .white)
             }
             TimelineView(.animation(minimumInterval: 0.25)) { context in
                 let position = dragging ? seekValue : music.estimatedPlaybackPosition(at: context.date)
@@ -1299,6 +1411,13 @@ struct DynamicIslandHomeView: View {
             }
             .frame(maxWidth: .infinity)
         }.frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func lyricText(at date: Date) -> String {
+        if music.isFetchingLyrics { return "Loading lyrics…" }
+        if !music.syncedLyrics.isEmpty { return music.lyricLine(at: music.estimatedPlaybackPosition(at: date)) }
+        let text = music.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? "No lyrics found" : text.replacingOccurrences(of: "\n", with: " ")
     }
 
     private var islandSliderColor: Color {
@@ -1475,6 +1594,8 @@ struct DynamicIslandHomeView: View {
                 pageButton(.music, label: "Now playing")
                 pageButton(.home, label: "Clock and island timer")
                 if shelfEnabled { pageButton(.shelf, label: "Shelf") }
+                if showCalendar { pageButton(.calendar, label: "Calendar and reminders") }
+                if showMirror && webcam.cameraAvailable { pageButton(.mirror, label: "Mirror") }
             }
             HStack {
                 if shelfEnabled {
@@ -1500,6 +1621,7 @@ struct DynamicIslandHomeView: View {
     private func selectPage(_ target: Page) {
         withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
             page = target
+            lastPage = target.rawValue
             coordinator.currentView = target == .shelf ? .shelf : .home
         }
     }

@@ -59,7 +59,9 @@ struct CameraPreviewView: View {
             return // Prevent multiple authorization requests
         }
         
-        switch webcamManager.authorizationStatus {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        webcamManager.authorizationStatus = status
+        switch status {
         case .authorized:
             if webcamManager.isSessionRunning {
                 webcamManager.stopSession()
