@@ -9,6 +9,7 @@ import SwiftUI
 import AppKit
 
 struct ShelfView: View {
+    var isIslandStyle = false
     @EnvironmentObject var vm: BoringViewModel
     @StateObject var tvm = ShelfStateViewModel.shared
     @StateObject var selection = ShelfSelectionModel.shared
@@ -17,9 +18,15 @@ struct ShelfView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            FileShareView()
-                .aspectRatio(1, contentMode: .fit)
-                .environmentObject(vm)
+            if isIslandStyle {
+                FileShareView(isIslandStyle: true)
+                    .frame(width: 72)
+                    .environmentObject(vm)
+            } else {
+                FileShareView()
+                    .aspectRatio(1, contentMode: .fit)
+                    .environmentObject(vm)
+            }
             panel
                 .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
                     handleDrop(providers: providers)
@@ -59,16 +66,17 @@ struct ShelfView: View {
     }
 
     var panel: some View {
-        RoundedRectangle(cornerRadius: 16)
-            .stroke(
-                vm.dragDetectorTargeting
-                    ? Color.accentColor.opacity(0.9)
-                    : Color.white.opacity(0.1),
-                style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [10])
-            )
+        RoundedRectangle(cornerRadius: isIslandStyle ? 18 : 16, style: .continuous)
+            .fill(isIslandStyle ? Color.white.opacity(0.06) : .clear)
             .overlay {
-                content
-                    .padding()
+                RoundedRectangle(cornerRadius: isIslandStyle ? 18 : 16, style: .continuous)
+                    .stroke(
+                        vm.dragDetectorTargeting ? Color.accentColor.opacity(0.9) : Color.white.opacity(isIslandStyle ? 0.1 : 0.1),
+                        style: StrokeStyle(lineWidth: isIslandStyle ? 1 : 3, lineCap: .round, dash: isIslandStyle ? [] : [10])
+                    )
+            }
+            .overlay {
+                content.padding(isIslandStyle ? 7 : 16)
             }
             .transaction { transaction in
                 transaction.animation = vm.animation
@@ -80,7 +88,7 @@ struct ShelfView: View {
     var content: some View {
         Group {
             if tvm.isEmpty {
-                VStack(spacing: 10) {
+                VStack(spacing: isIslandStyle ? 6 : 10) {
                     Image(systemName: "tray.and.arrow.down")
                         .symbolVariant(.fill)
                         .symbolRenderingMode(.hierarchical)
@@ -89,7 +97,7 @@ struct ShelfView: View {
                     
                     Text("Drop files here")
                         .foregroundStyle(.gray)
-                        .font(.system(.title3, design: .rounded))
+                        .font(isIslandStyle ? .system(size: 13, weight: .medium) : .system(.title3, design: .rounded))
                         .fontWeight(.medium)
                 }
             } else {

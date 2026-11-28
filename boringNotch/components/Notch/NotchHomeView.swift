@@ -651,13 +651,8 @@ struct DynamicIslandSurface: View {
         return .idle
     }
 
-    private var topInset: CGFloat {
-        let screen = vm.screenUUID.flatMap { NSScreen.screen(withUUID: $0) }
-        let notchInset = max(0, screen?.safeAreaInsets.top ?? 0)
-        return notchInset > 0 ? notchInset + 4 : 8
-    }
-
-    private var openScale: CGFloat { max(0.1, min(1, (openNotchSize.height - topInset) / 186)) }
+    private var topInset: CGFloat { dynamicIslandTopInset(screenUUID: vm.screenUUID) }
+    private var openScale: CGFloat { dynamicIslandExpandedScale(screenUUID: vm.screenUUID) }
     private var expanded: Bool { vm.notchState == .open }
     private var isVisible: Bool { expanded || isHovering || mode != .idle }
     private var islandHeight: CGFloat { expanded ? 186 * openScale : 37 }
@@ -703,10 +698,16 @@ struct DynamicIslandSurface: View {
             .overlay {
                 ZStack {
                     if expanded {
-                        DynamicIslandHomeView()
-                            .scaleEffect(openScale)
-                            .frame(width: 396 * openScale, height: 186 * openScale)
-                            .transition(islandContentTransition)
+                        Group {
+                            if coordinator.currentView == .shelf {
+                                DynamicIslandShelfView()
+                            } else {
+                                DynamicIslandHomeView()
+                            }
+                        }
+                        .scaleEffect(openScale)
+                        .frame(width: 396 * openScale, height: 186 * openScale)
+                        .transition(islandContentTransition)
                     } else {
                         compactContent
                             .id(mode)
@@ -735,9 +736,7 @@ struct DynamicIslandSurface: View {
                 Image(nsImage: music.albumArt).resizable().aspectRatio(contentMode: .fill)
                     .frame(width: 25, height: 25).clipShape(RoundedRectangle(cornerRadius: 7))
                 Spacer()
-                Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6)
-                    .frame(width: 25, height: 16)
-                    .mask { AudioSpectrumView(isPlaying: $music.isPlaying) }
+                IslandPlayingDots(isPlaying: music.isPlaying, color: Color(nsColor: music.avgColor))
             }.padding(.leading, 6).padding(.trailing, 15)
         case .battery:
             HStack {
@@ -787,6 +786,59 @@ struct DynamicIslandSurface: View {
         case .mic: return coordinator.sneakPeek.value == 0 ? "mic.slash.fill" : "mic.fill"
         default: return "circle.fill"
         }
+    }
+}
+
+/// A small dotted, gently moving indicator rather than a bar waveform.
+private struct IslandPlayingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isPlaying: Bool
+    let color: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.08, paused: !isPlaying || reduceMotion)) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2.5) {
+                ForEach(0..<5, id: \.self) { index in
+                    let wave = isPlaying && !reduceMotion ? sin(time * 5 - Double(index) * 0.8) : 0
+                    Circle().fill(color.ensureMinimumBrightness(factor: 0.6))
+                        .frame(width: 3.5, height: 3.5)
+                        .offset(y: CGFloat(wave) * 4)
+                        .opacity(isPlaying ? 1 : 0.5)
+                }
+            }
+            .frame(width: 27, height: 18)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct DynamicIslandShelfView: View {
+    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Button { withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) { coordinator.currentView = .home } } label: {
+                    Image(systemName: "chevron.left").frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Back to home").help("Back to home")
+                Text("Shelf").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button { SettingsWindowController.shared.showWindow() } label: {
+                    Image(systemName: "gearshape").frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Settings").help("Settings")
+            }
+            .foregroundStyle(.white.opacity(0.8))
+            .buttonStyle(IslandPressStyle())
+            ShelfView(isIslandStyle: true)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 18)
+        .frame(width: 396, height: 186)
+        .foregroundStyle(.white)
     }
 }
 
@@ -857,9 +909,7 @@ struct DynamicIslandHomeView: View {
                         .font(.system(size: 14)).foregroundStyle(.gray).lineLimit(1)
                 }
                 Spacer(minLength: 2)
-                Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6)
-                    .frame(width: 25, height: 16)
-                    .mask { AudioSpectrumView(isPlaying: $music.isPlaying) }
+                IslandPlayingDots(isPlaying: music.isPlaying, color: Color(nsColor: music.avgColor))
             }
             TimelineView(.animation(minimumInterval: 0.25)) { context in
                 let position = dragging ? seekValue : music.estimatedPlaybackPosition(at: context.date)

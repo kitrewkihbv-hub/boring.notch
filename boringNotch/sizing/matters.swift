@@ -22,6 +22,17 @@ enum MusicPlayerImageSizes {
     static let size = (opened: CGSize(width: 90, height: 90), closed: CGSize(width: 20, height: 20))
 }
 
+// Keep the visible surface and outside-click geometry in sync.
+@MainActor func dynamicIslandTopInset(screenUUID: String?) -> CGFloat {
+    let screen = screenUUID.flatMap { NSScreen.screen(withUUID: $0) }
+    let notchInset = max(0, screen?.safeAreaInsets.top ?? 0)
+    return notchInset > 0 ? notchInset + 12 : 16
+}
+
+@MainActor func dynamicIslandExpandedScale(screenUUID: String?) -> CGFloat {
+    max(0.1, min(1, (openNotchSize.height - dynamicIslandTopInset(screenUUID: screenUUID)) / 186))
+}
+
 @MainActor func getScreenFrame(_ screenUUID: String? = nil) -> CGRect? {
     var selectedScreen = NSScreen.main
 

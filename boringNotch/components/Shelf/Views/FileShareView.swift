@@ -11,6 +11,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct FileShareView: View {
+    var isIslandStyle = false
     @EnvironmentObject private var vm: BoringViewModel
     @StateObject private var quickShare = QuickShareService.shared
     @Default(.quickShareProvider) var quickShareProvider: String
@@ -39,7 +40,34 @@ struct FileShareView: View {
             }
     }
 
+    @ViewBuilder
     private var dropArea: some View {
+        if isIslandStyle {
+            VStack(spacing: 7) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 20, weight: .medium))
+                Text(selectedProvider.id)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(2).multilineTextAlignment(.center)
+            }
+            .foregroundStyle(vm.dropZoneTargeting ? Color.accentColor : Color.white.opacity(0.75))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(vm.dropZoneTargeting ? 0.13 : 0.06), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.1), lineWidth: 1))
+            .overlay {
+                if isProcessing || quickShare.isPickerOpen {
+                    ProgressView().controlSize(.small).padding(8)
+                        .background(.black.opacity(0.8), in: Circle())
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 18))
+            .help("Click to share, or drop files to share")
+        } else {
+            classicDropArea
+        }
+    }
+
+    private var classicDropArea: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12)
                 .fill(

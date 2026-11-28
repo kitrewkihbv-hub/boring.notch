@@ -26,6 +26,8 @@ struct ContentView: View {
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
+    @State private var outsideClickGlobalMonitor: Any?
+    @State private var outsideClickLocalMonitor: Any?
 
     @State private var gestureProgress: CGFloat = .zero
 
@@ -65,7 +67,6 @@ struct ContentView: View {
 
     private var usesIslandSurface: Bool {
         dynamicIslandStyle && !coordinator.helloAnimationRunning
-            && (vm.notchState == .closed || coordinator.currentView == .home)
     }
 
     private var computedChinWidth: CGFloat {
@@ -140,7 +141,7 @@ struct ContentView: View {
                             }
                     }
                     .onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in
-                        if vm.notchState == .open && !isHovering && !vm.isBatteryPopoverActive {
+                        if !dynamicIslandStyle && vm.notchState == .open && !isHovering && !vm.isBatteryPopoverActive {
                             hoverTask?.cancel()
                             hoverTask = Task {
                                 try? await Task.sleep(for: .milliseconds(100))
@@ -161,7 +162,7 @@ struct ContentView: View {
                         }
                     }
                     .onChange(of: vm.isBatteryPopoverActive) {
-                        if !vm.isBatteryPopoverActive && !isHovering && vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
+                        if !dynamicIslandStyle && !vm.isBatteryPopoverActive && !isHovering && vm.notchState == .open && !SharingStateManager.shared.preventNotchClose {
                             hoverTask?.cancel()
                             hoverTask = Task {
                                 try? await Task.sleep(for: .milliseconds(100))
@@ -213,6 +214,14 @@ struct ContentView: View {
         .background(alignment: .top) { dragDetector }
         .preferredColorScheme(.dark)
         .environmentObject(vm)
+        .onAppear { syncOutsideClickMonitors() }
+        .onChange(of: vm.notchState) { _, _ in syncOutsideClickMonitors() }
+        .onChange(of: dynamicIslandStyle) { _, _ in syncOutsideClickMonitors() }
+        .onChange(of: coordinator.helloAnimationRunning) { _, _ in syncOutsideClickMonitors() }
+        .onDisappear {
+            removeOutsideClickMonitors()
+            hoverTask?.cancel()
+        }
         .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
             anyDropDebounceTask?.cancel()
 
@@ -234,7 +243,7 @@ struct ContentView: View {
                 }
 
                 vm.dropEvent = false
-                if !SharingStateManager.shared.preventNotchClose {
+                if !dynamicIslandStyle && !SharingStateManager.shared.preventNotchClose {
                     vm.close()
                 }
             }
@@ -542,6 +551,70 @@ struct ContentView: View {
         }
     }
 
+    // Monitor without consuming events: other apps still receive the click.
+    // The island is a non-activating panel, so both local and global clicks
+    // are needed. Install once per display and remove with the view.
+    private func syncOutsideClickMonitors() {
+        if usesIslandSurface && vm.notchState == .open {
+            installOutsideClickMonitors()
+        } else {
+            removeOutsideClickMonitors()
+        }
+    }
+
+    private func installOutsideClickMonitors() {
+        guard outsideClickGlobalMonitor == nil && outsideClickLocalMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { _ in
+            let location = NSEvent.mouseLocation
+            Task { @MainActor in handleOutsideClick(at: location) }
+        }
+        outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { event in
+            let location = NSEvent.mouseLocation
+            Task { @MainActor in handleOutsideClick(at: location) }
+            return event
+        }
+    }
+
+    private func removeOutsideClickMonitors() {
+        if let monitor = outsideClickGlobalMonitor { NSEvent.removeMonitor(monitor) }
+        if let monitor = outsideClickLocalMonitor { NSEvent.removeMonitor(monitor) }
+        outsideClickGlobalMonitor = nil
+        outsideClickLocalMonitor = nil
+    }
+
+    private func handleOutsideClick(at location: NSPoint) {
+        guard usesIslandSurface, vm.notchState == .open,
+              !vm.isBatteryPopoverActive, !SharingStateManager.shared.preventNotchClose,
+              NSApp.modalWindow == nil, let screen = getScreenFrame(vm.screenUUID) else { return }
+        let inset = dynamicIslandTopInset(screenUUID: vm.screenUUID)
+        let scale = dynamicIslandExpandedScale(screenUUID: vm.screenUUID)
+        let size = CGSize(width: 396 * scale, height: 186 * scale)
+        let islandBounds = CGRect(x: screen.midX - size.width / 2,
+                                  y: screen.maxY - inset - size.height,
+                                  width: size.width, height: size.height)
+        guard !islandBounds.contains(location) else { return }
+
+        hoverTask?.cancel()
+        withAnimation(animationSpring) {
+            // Show the collapsed pill first, even if the pointer already left.
+            isHovering = true
+            vm.close()
+        }
+        let hotArea = CGRect(x: screen.midX - 190, y: screen.maxY - 14,
+                             width: 380, height: 14)
+        let pillWidth: CGFloat = 250
+        let pillArea = CGRect(x: screen.midX - pillWidth / 2,
+                              y: screen.maxY - inset - 37, width: pillWidth, height: 37)
+        if !hotArea.contains(location) && !pillArea.contains(location) {
+            hoverTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, vm.notchState == .closed else { return }
+                withAnimation(animationSpring) { isHovering = false }
+            }
+        }
+    }
+
     // MARK: - Hover Management
 
     private func handleHover(_ hovering: Bool) {
@@ -586,7 +659,7 @@ struct ContentView: View {
                         self.isHovering = false
                     }
                     
-                    if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose {
+                    if !dynamicIslandStyle && self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose {
                         self.vm.close()
                     }
                 }
