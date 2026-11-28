@@ -603,7 +603,7 @@ struct ContentView: View {
         }
         let hotArea = CGRect(x: screen.midX - 190, y: screen.maxY - 14,
                              width: 380, height: 14)
-        let pillWidth: CGFloat = 250
+        let pillWidth: CGFloat = 320
         let pillArea = CGRect(x: screen.midX - pillWidth / 2,
                               y: screen.maxY - inset - 37, width: pillWidth, height: 37)
         if !hotArea.contains(location) && !pillArea.contains(location) {

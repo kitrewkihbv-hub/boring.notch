@@ -663,7 +663,8 @@ struct DynamicIslandSurface: View {
         if expanded { return 396 * openScale }
         switch mode {
         case .idle: return 126
-        case .music, .battery, .download: return 226
+        case .music: return 320
+        case .battery, .download: return 226
         case .timer: return 190
         case .hud: return 250
         case .face: return 160
@@ -730,12 +731,20 @@ struct DynamicIslandSurface: View {
     private var compactContent: some View {
         switch mode {
         case .music:
-            HStack {
+            HStack(spacing: 8) {
                 Image(nsImage: music.albumArt).resizable().aspectRatio(contentMode: .fill)
-                    .frame(width: 25, height: 25).clipShape(RoundedRectangle(cornerRadius: 7))
-                Spacer()
-                IslandPlayingDots(isPlaying: music.isPlaying, color: Color(nsColor: music.avgColor))
-            }.padding(.leading, 6).padding(.trailing, 15)
+                    .frame(width: 27, height: 27).clipShape(RoundedRectangle(cornerRadius: 8))
+                    .accessibilityHidden(true)
+                IslandMarqueeTitle(text: music.songTitle.isEmpty || music.songTitle == "I'm Handsome" ? "Now Playing" : music.songTitle)
+                    .frame(maxWidth: .infinity)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(compactRemaining(at: context.date))
+                        .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.55)).fixedSize()
+                        .accessibilityLabel("Time remaining \(compactRemaining(at: context.date))")
+                }
+                IslandEqualizer(isPlaying: music.isPlaying)
+            }.padding(.leading, 6).padding(.trailing, 12)
         case .timer:
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 HStack {
@@ -787,6 +796,17 @@ struct DynamicIslandSurface: View {
         }
     }
 
+    private func compactRemaining(at date: Date) -> String {
+        guard music.songDuration.isFinite, music.songDuration > 0 else { return "--:--" }
+        let position = music.estimatedPlaybackPosition(at: date)
+        guard position.isFinite else { return "--:--" }
+        let seconds = Int(min(359_999, max(0, ceil(music.songDuration - position))))
+        if seconds >= 3600 {
+            return String(format: "-%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
+        }
+        return String(format: "-%d:%02d", seconds / 60, seconds % 60)
+    }
+
     private var hudIcon: String {
         switch coordinator.sneakPeek.type {
         case .volume:
@@ -799,25 +819,74 @@ struct DynamicIslandSurface: View {
     }
 }
 
-/// A small dotted, gently moving indicator rather than a bar waveform.
-private struct IslandPlayingDots: View {
+// A measured, looping marquee: short titles stay still, long titles scroll.
+private struct IslandTitleWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+private struct IslandMarqueeTitle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let text: String
+    @State private var textWidth: CGFloat = 0
+    @State private var started = Date()
+    private let gap: CGFloat = 24
+
+    var body: some View {
+        GeometryReader { geometry in
+            let scrolling = textWidth > geometry.size.width && !reduceMotion
+            TimelineView(.animation(minimumInterval: 0.05, paused: !scrolling)) { context in
+                // Pause at the start so the title is readable before it scrolls.
+                let elapsed = max(0, context.date.timeIntervalSince(started) - 1.5)
+                let cycle = max(1, textWidth + gap)
+                let offset = scrolling ? CGFloat(elapsed * 24).truncatingRemainder(dividingBy: cycle) : 0
+                HStack(spacing: gap) {
+                    title
+                        .background(GeometryReader { measured in
+                            Color.clear.preference(key: IslandTitleWidthKey.self, value: measured.size.width)
+                        })
+                    if scrolling { title.accessibilityHidden(true) }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .offset(x: -offset)
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+                .clipped()
+            }
+        }
+        .frame(height: 20)
+        .onPreferenceChange(IslandTitleWidthKey.self) { textWidth = $0 }
+        .onAppear { started = Date() }
+        .onChange(of: text) { _, _ in started = Date() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+
+    private var title: some View {
+        Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// Rounded equalizer bars, styled like the original compact player. The motion
+/// is decorative, not an analysis of the audio stream.
+private struct IslandEqualizer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isPlaying: Bool
-    let color: Color
+    private let heights: [CGFloat] = [7, 13, 20, 13, 7]
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.08, paused: !isPlaying || reduceMotion)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2.5) {
+            HStack(alignment: .center, spacing: 2.5) {
                 ForEach(0..<5, id: \.self) { index in
-                    let wave = isPlaying && !reduceMotion ? sin(time * 5 - Double(index) * 0.8) : 0
-                    Circle().fill(color.ensureMinimumBrightness(factor: 0.6))
-                        .frame(width: 3.5, height: 3.5)
-                        .offset(y: CGFloat(wave) * 4)
-                        .opacity(isPlaying ? 1 : 0.5)
+                    let variation = isPlaying && !reduceMotion
+                        ? 0.55 + 0.45 * (sin(time * 5.2 + Double(index) * 1.25) + 1) / 2
+                        : 1.0
+                    Capsule().fill(.white.opacity(isPlaying ? 0.42 : 0.25))
+                        .frame(width: 3.5, height: max(3.5, heights[index] * CGFloat(variation)))
                 }
             }
-            .frame(width: 27, height: 18)
+            .frame(width: 28, height: 20)
             .accessibilityHidden(true)
         }
     }
@@ -1006,7 +1075,7 @@ struct DynamicIslandHomeView: View {
                         .font(.system(size: 14)).foregroundStyle(.gray).lineLimit(1)
                 }
                 Spacer(minLength: 2)
-                IslandPlayingDots(isPlaying: music.isPlaying, color: Color(nsColor: music.avgColor))
+                IslandEqualizer(isPlaying: music.isPlaying)
             }
             TimelineView(.animation(minimumInterval: 0.25)) { context in
                 let position = dragging ? seekValue : music.estimatedPlaybackPosition(at: context.date)
