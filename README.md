@@ -48,6 +48,8 @@ The Dynamic Island home combines the app's selected media controller with a cloc
 
 The quick-timer buttons run a macOS Shortcut named **Island Timer** and pass the selected number of minutes as text. In Shortcuts, create that shortcut, accept text input, and connect **Shortcut Input** to the duration (in minutes) of Clock's **Start Timer** action. Use the clock icon in the island to view, pause, resume, or cancel timers in Clock. macOS does not expose timer state through this shortcut, so the island does not display a supposedly synced countdown or detect changes made in Clock. Shortcuts may ask for permission when first run; launching the shortcut does not guarantee it succeeded. The home uses the media source selected under **Settings → Media**; it does not add the Übersicht widget's MacTube bridge or browser AppleScript polling.
 
+If Boring Notch exits unexpectedly after its code begins running, the next successful launch shows the last recorded startup step and offers to open Console or copy the details. The record is stored locally. A force quit, shutdown, or system termination can also produce this notice; the checkpoint is not the cause of the exit. It cannot diagnose attempts blocked by macOS before the app starts.
+
 On an existing installation, the settings window appears once after upgrading to help you find the new layout. Open the app again to bring Settings forward; the island itself is at the top center of the selected display.
 
 Turn off **Settings → Appearance → iPhone-style Dynamic Island home** to restore the classic home with its calendar, camera, lyrics, and configurable media controls. Shelf and system notifications work in either style.

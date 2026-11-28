@@ -12,6 +12,71 @@ import KeyboardShortcuts
 import Sparkle
 import SwiftUI
 
+/// A small local breadcrumb, not a crash reporter. If macOS prevents the
+/// executable from starting, it cannot write a breadcrumb for that attempt.
+private final class LaunchDiagnostics {
+    static let shared = LaunchDiagnostics()
+
+    struct Record: Codable {
+        let id: UUID
+        let pid: Int32
+        let started: Date
+        var checkpoint: String
+    }
+
+    private(set) var previous: Record?
+    private var current: Record?
+    private let markerURL: URL?
+
+    private init() {
+        markerURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("BoringNotch", isDirectory: true)
+            .appendingPathComponent("last-launch.json")
+    }
+
+    func begin() {
+        guard let markerURL else { return }
+        let old = (try? Data(contentsOf: markerURL)).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
+        // Avoid reporting an already-running instance as a crash or overwriting
+        // its marker if the app is launched twice outside Launch Services.
+        if let old, old.pid != ProcessInfo.processInfo.processIdentifier,
+           let running = NSRunningApplication(processIdentifier: old.pid),
+           !running.isTerminated, running.bundleIdentifier == Bundle.main.bundleIdentifier {
+            return
+        }
+        previous = old
+        current = Record(id: UUID(), pid: ProcessInfo.processInfo.processIdentifier,
+                         started: Date(), checkpoint: "Starting the app")
+        persist()
+    }
+
+    func checkpoint(_ name: String) {
+        guard current != nil else { return }
+        current?.checkpoint = name
+        persist()
+    }
+
+    func finish() {
+        guard let markerURL, let current,
+              let data = try? Data(contentsOf: markerURL),
+              let saved = try? JSONDecoder().decode(Record.self, from: data),
+              saved.id == current.id else { return }
+        try? FileManager.default.removeItem(at: markerURL)
+        self.current = nil
+    }
+
+    private func persist() {
+        guard let markerURL, let current else { return }
+        do {
+            try FileManager.default.createDirectory(at: markerURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try JSONEncoder().encode(current).write(to: markerURL, options: .atomic)
+        } catch {
+            NSLog("Unable to save local launch diagnostics: %@", error.localizedDescription)
+        }
+    }
+}
+
 @main
 struct DynamicNotchApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -21,11 +86,15 @@ struct DynamicNotchApp: App {
     let updaterController: SPUStandardUpdaterController
 
     init() {
+        LaunchDiagnostics.shared.begin()
+        LaunchDiagnostics.shared.checkpoint("Starting the updater")
         updaterController = SPUStandardUpdaterController(
             startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 
         // Initialize the settings window controller with the updater controller
+        LaunchDiagnostics.shared.checkpoint("Preparing Settings")
         SettingsWindowController.shared.setUpdaterController(updaterController)
+        LaunchDiagnostics.shared.checkpoint("Preparing the application")
     }
 
     var body: some Scene {
@@ -96,6 +165,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         cleanupDragDetectors()
         cleanupWindows()
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
+        LaunchDiagnostics.shared.finish()
     }
 
     @MainActor
@@ -290,6 +360,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        LaunchDiagnostics.shared.checkpoint("Configuring the application")
 
         NotificationCenter.default.addObserver(
             self,
@@ -420,6 +491,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        LaunchDiagnostics.shared.checkpoint("Creating the notch window")
         // A display may not be available yet during startup (for example, after
         // wake). The screen-change observer will create the window when it appears.
         adjustWindowPosition(changeAlpha: true)
@@ -447,6 +519,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         previousScreens = NSScreen.screens
+        LaunchDiagnostics.shared.checkpoint("Startup setup completed")
+        if let previous = LaunchDiagnostics.shared.previous {
+            // Log only the checkpoint (not personal data) to help support and
+            // automated launch checks; the user decides whether to share it.
+            NSLog("LaunchDiagnostics: previous session ended unexpectedly; last checkpoint: %@", previous.checkpoint)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                self.showPreviousLaunchNotice(previous)
+            }
+        }
+    }
+
+    private func showPreviousLaunchNotice(_ previous: LaunchDiagnostics.Record) {
+        let started = previous.started.formatted(date: .abbreviated, time: .shortened)
+        let details = "Previous start: \(started)\nLast recorded step: \(previous.checkpoint)"
+        let alert = NSAlert()
+        alert.messageText = "Boring Notch did not close normally"
+        alert.informativeText = "\(details)\n\nThis does not identify the cause. A crash, force quit, shutdown, or system termination can all leave this message. The record is kept locally and is not sent anywhere. For more detail, check Crash Reports in Console."
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "Open Console")
+        alert.addButton(withTitle: "Copy Details")
+        alert.addButton(withTitle: "Dismiss")
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Console.app"))
+        case .alertSecondButtonReturn:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(details, forType: .string)
+        default:
+            break
+        }
     }
 
     func playWelcomeSound() {

@@ -228,3 +228,44 @@ jobs:
             echo "::warning title=Upgrade simulation::Modified app exited after the signed original ran (status $status)."
             cat "$RUNNER_TEMP/upgrade-start.log"
           fi
+
+  recovery-check:
+    needs: build
+    runs-on: macos-26
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Boring-Notch-Dynamic-Island
+          path: ${{ runner.temp }}/recovery-artifact
+      - name: Check unexpected-exit recovery
+        run: |
+          set -uo pipefail
+          ditto -x -k "$RUNNER_TEMP/recovery-artifact/Boring-Notch-Dynamic-Island.zip" "$RUNNER_TEMP/recovery-test"
+          BINARY="$RUNNER_TEMP/recovery-test/Boring Notch.app/Contents/MacOS/Boring Notch"
+          "$BINARY" > "$RUNNER_TEMP/first-launch.log" 2>&1 &
+          first=$!
+          sleep 15
+          if ! kill -0 "$first" 2>/dev/null; then
+            echo "::error::First recovery-test launch exited before the simulated interruption."
+            cat "$RUNNER_TEMP/first-launch.log"
+            exit 1
+          fi
+          kill -KILL "$first" 2>/dev/null || true
+          wait "$first" 2>/dev/null || true
+          "$BINARY" > "$RUNNER_TEMP/second-launch.log" 2>&1 &
+          second=$!
+          sleep 15
+          if ! kill -0 "$second" 2>/dev/null; then
+            echo "::error::Recovery-test relaunch exited."
+            cat "$RUNNER_TEMP/second-launch.log"
+            exit 1
+          fi
+          if grep -Fq 'LaunchDiagnostics: previous session ended unexpectedly' "$RUNNER_TEMP/second-launch.log"; then
+            echo "::notice title=Recovery test::An interrupted launch was detected on the next start."
+          else
+            echo "::error title=Recovery test::The previous interruption was not detected."
+            cat "$RUNNER_TEMP/second-launch.log"
+            kill -KILL "$second" 2>/dev/null || true
+            exit 1
+          fi
+          kill -KILL "$second" 2>/dev/null || true
