@@ -91,6 +91,19 @@ jobs:
           if kill -0 "$pid" 2>/dev/null; then
             echo "::notice title=Newer macOS launch check::App stayed running for 20 seconds on macOS 26."
             kill "$pid" || true
+            wait "$pid" 2>/dev/null || true
+            # Exercise Launch Services too: double-clicking in Finder does not
+            # execute the binary the same way as the test above.
+            open -n -a "$APP" || exit 1
+            sleep 15
+            launched_pid=$(pgrep -f "$BINARY" | head -1 || true)
+            if [ -n "$launched_pid" ]; then
+              echo "::notice title=Finder-style launch::Packaged app remained running after Launch Services opened it."
+              kill "$launched_pid" || true
+            else
+              echo "::error title=Finder-style launch::Packaged app did not remain running after Launch Services opened it."
+              exit 1
+            fi
           else
             wait "$pid"; status=$?
             echo "::error title=Newer macOS launch check::App exited during launch (status $status)."
@@ -140,6 +153,17 @@ jobs:
           SWIFT
             swift "$RUNNER_TEMP/check-original-window.swift" "$pid" || echo "::warning::Could not inspect original app windows."
             kill "$pid" || true
+            wait "$pid" 2>/dev/null || true
+            open -n -a "$APP" || exit 1
+            sleep 15
+            launched_pid=$(pgrep -f "$BINARY" | head -1 || true)
+            if [ -n "$launched_pid" ]; then
+              echo "::notice title=Original Finder-style launch::Original app remained running after Launch Services opened it."
+              kill "$launched_pid" || true
+            else
+              echo "::error title=Original Finder-style launch::Original app did not remain running after Launch Services opened it."
+              exit 1
+            fi
           else
             wait "$pid"; status=$?
             echo "::error title=Original app launch::Original app exited during launch (status $status)."
