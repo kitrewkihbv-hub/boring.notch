@@ -97,3 +97,52 @@ jobs:
             cat "$RUNNER_TEMP/island-launch.log"
             exit 1
           fi
+
+  original-baseline:
+    runs-on: macos-26
+    steps:
+      - name: Check out original source for comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b7611bbf32c627a3427408fc142486900d71a23f
+          persist-credentials: false
+      - name: Build original app
+        run: |
+          set -euo pipefail
+          xcodebuild -project boringNotch.xcodeproj -scheme boringNotch \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/baseline-derived" \
+            CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+      - name: Check original app launch
+        run: |
+          set -uo pipefail
+          APP="$RUNNER_TEMP/baseline-derived/Build/Products/Release/Boring Notch.app"
+          BINARY="$APP/Contents/MacOS/Boring Notch"
+          codesign --verify --deep --strict "$APP" || exit 1
+          echo "::notice title=Original app architectures::$(lipo -archs "$BINARY")"
+          "$BINARY" > "$RUNNER_TEMP/original-launch.log" 2>&1 &
+          pid=$!
+          sleep 20
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "::notice title=Original app launch::Original app stayed running for 20 seconds on macOS 26."
+            cat > "$RUNNER_TEMP/check-original-window.swift" <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          let pid = Int(CommandLine.arguments[1])!
+          let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+          let found = windows.contains { window in
+              guard let owner = window[kCGWindowOwnerPID as String] as? Int, owner == pid,
+                    let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                    let width = bounds["Width"] as? Double,
+                    let height = bounds["Height"] as? Double else { return false }
+              return width >= 300 && height >= 300
+          }
+          print(found ? "::notice title=Original app window::A large on-screen original app window was found." : "::warning title=Original app window::No large on-screen window was detected on the runner.")
+          SWIFT
+            swift "$RUNNER_TEMP/check-original-window.swift" "$pid" || echo "::warning::Could not inspect original app windows."
+            kill "$pid" || true
+          else
+            wait "$pid"; status=$?
+            echo "::error title=Original app launch::Original app exited during launch (status $status)."
+            cat "$RUNNER_TEMP/original-launch.log"
+            exit 1
+          fi
