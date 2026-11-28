@@ -42,6 +42,8 @@ Say hello to **Boring Notch**, the coolest way to make your MacBook’s notch th
 - [Buy us a coffee!](#buy-us-a-coffee)
 - [Acknowledgments](#-acknowledgments)-->
 
+> **Ad-hoc test builds:** The GitHub Actions Dynamic Island test artifact is not notarized and is signed without an Apple Developer identity. To allow its bundled media frameworks to load, that test build opts out of hardened runtime library validation; the app sandbox and other hardened runtime protections remain enabled. This weakens protection against loading untrusted libraries. The normal project entitlements and release-signing workflow do not include this exception.
+
 ## iPhone-style Dynamic Island
 
 The Dynamic Island home combines the app's selected media controller with a clock, battery status, and quick 1, 5, 10, and 30 minute timers. Use the dots to switch pages, the tray icon to open the Shelf, and the gear for Settings. On displays with a physical notch, the expanded card sits below the camera housing. The existing compact media activity and system HUDs remain available.

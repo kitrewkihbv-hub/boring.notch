@@ -16,6 +16,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # The test build is ad-hoc signed and therefore has no Apple Team ID.
+      # Hardened runtime library validation may otherwise reject bundled
+      # frameworks at launch on a different Mac. This entitlement applies only
+      # to this unnotarized CI artifact, not the repository's release builds.
+      - name: Configure ad-hoc test build
+        run: |
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' boringNotch/boringNotch.entitlements
       - name: Build test app
         run: |
           set -euo pipefail
@@ -27,6 +34,16 @@ jobs:
           set -uo pipefail
           APP="$RUNNER_TEMP/derived/Build/Products/Release/Boring Notch.app"
           codesign --verify --deep --strict "$APP" || exit 1
+          codesign -d --entitlements :- "$APP" > "$RUNNER_TEMP/test-entitlements.plist" 2>/dev/null
+          if [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.cs.disable-library-validation' "$RUNNER_TEMP/test-entitlements.plist")" != true ]; then
+            echo "::error::The ad-hoc test build is missing the required library-validation entitlement."
+            exit 1
+          fi
+          if [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$RUNNER_TEMP/test-entitlements.plist")" != true ]; then
+            echo "::error::The test app sandbox entitlement is missing."
+            exit 1
+          fi
+          echo "::notice title=Test signing check::App sandbox and test-only library-validation entitlement are present."
           "$APP/Contents/MacOS/Boring Notch" > "$RUNNER_TEMP/island-launch.log" 2>&1 &
           pid=$!
           sleep 20
@@ -288,3 +305,9 @@ jobs:
           ditto -x -k "$RUNNER_TEMP/previous-artifact/Boring-Notch-Dynamic-Island.zip" "$RUNNER_TEMP/previous-build"
           BINARY="$RUNNER_TEMP/previous-build/Boring Notch.app/Contents/MacOS/Boring Notch"
           echo "::notice title=Recovery build executable SHA-256::$(shasum -a 256 "$BINARY" | awk '{print $1}')"
+          APP="$RUNNER_TEMP/previous-build/Boring Notch.app"
+          FRAMEWORK="$APP/Contents/Frameworks/MediaRemoteAdapter.framework"
+          app_signing=$(codesign -dv --verbose=4 "$APP" 2>&1 | grep -E '^(CodeDirectory|Signature|TeamIdentifier)=' | tr '\n' ' ')
+          framework_signing=$(codesign -dv --verbose=4 "$FRAMEWORK" 2>&1 | grep -E '^(CodeDirectory|Signature|TeamIdentifier)=' | tr '\n' ' ')
+          echo "::notice title=Previous app signing::$app_signing"
+          echo "::notice title=Previous media framework signing::$framework_signing"
