@@ -67,3 +67,33 @@ jobs:
           name: Boring-Notch-Dynamic-Island
           path: ${{ runner.temp }}/Boring-Notch-Dynamic-Island.zip
           if-no-files-found: error
+
+  newer-macos-launch-check:
+    needs: build
+    runs-on: macos-26
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Boring-Notch-Dynamic-Island
+          path: ${{ runner.temp }}/island-artifact
+      - name: Check and launch the packaged app
+        run: |
+          set -uo pipefail
+          ditto -x -k "$RUNNER_TEMP/island-artifact/Boring-Notch-Dynamic-Island.zip" "$RUNNER_TEMP/island-check"
+          APP="$RUNNER_TEMP/island-check/Boring Notch.app"
+          BINARY="$APP/Contents/MacOS/Boring Notch"
+          archs=$(lipo -archs "$BINARY") || exit 1
+          echo "::notice title=App architectures::$archs"
+          codesign --verify --deep --strict "$APP" || exit 1
+          "$BINARY" > "$RUNNER_TEMP/island-launch.log" 2>&1 &
+          pid=$!
+          sleep 20
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "::notice title=Newer macOS launch check::App stayed running for 20 seconds on macOS 26."
+            kill "$pid" || true
+          else
+            wait "$pid"; status=$?
+            echo "::error title=Newer macOS launch check::App exited during launch (status $status)."
+            cat "$RUNNER_TEMP/island-launch.log"
+            exit 1
+          fi
