@@ -746,9 +746,8 @@ struct DynamicIslandHomeView: View {
     }
 
     private func openClock() {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.clock") {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-        }
+        let clock = URL(fileURLWithPath: "/System/Applications/Clock.app")
+        NSWorkspace.shared.openApplication(at: clock, configuration: NSWorkspace.OpenConfiguration())
     }
 
     private var footer: some View {
