@@ -96,6 +96,7 @@ extension Defaults.Keys {
     
     // MARK: Appearance
     static let dynamicIslandStyle = Key<Bool>("dynamicIslandStyle", default: true)
+    static let islandTimerRingtone = Key<String>("islandTimerRingtone", default: "Glass")
     static let showEmojis = Key<Bool>("showEmojis", default: false)
     //static let alwaysShowTabs = Key<Bool>("alwaysShowTabs", default: true)
     static let showMirror = Key<Bool>("showMirror", default: false)

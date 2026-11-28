@@ -28,6 +28,8 @@ struct ContentView: View {
     @State private var anyDropDebounceTask: Task<Void, Never>?
     @State private var outsideClickGlobalMonitor: Any?
     @State private var outsideClickLocalMonitor: Any?
+    @State private var outsidePress: NSPoint?
+    @State private var outsidePressMoved = false
 
     @State private var gestureProgress: CGFloat = .zero
 
@@ -125,16 +127,16 @@ struct ContentView: View {
                     .onHover { hovering in
                         handleHover(hovering)
                     }
-                    .onTapGesture {
-                        if !usesIslandSurface { doOpen() }
+                    .conditionalModifier(!dynamicIslandStyle) { view in
+                        view.onTapGesture { doOpen() }
                     }
-                    .conditionalModifier(Defaults[.enableGestures]) { view in
+                    .conditionalModifier(Defaults[.enableGestures] && !dynamicIslandStyle) { view in
                         view
                             .panGesture(direction: .down) { translation, phase in
                                 handleDownGesture(translation: translation, phase: phase)
                             }
                     }
-                    .conditionalModifier(Defaults[.closeGestureEnabled] && Defaults[.enableGestures]) { view in
+                    .conditionalModifier(Defaults[.closeGestureEnabled] && Defaults[.enableGestures] && !dynamicIslandStyle) { view in
                         view
                             .panGesture(direction: .up) { translation, phase in
                                 handleUpGesture(translation: translation, phase: phase)
@@ -564,14 +566,18 @@ struct ContentView: View {
 
     private func installOutsideClickMonitors() {
         guard outsideClickGlobalMonitor == nil && outsideClickLocalMonitor == nil else { return }
-        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { _ in
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp,
+                                            .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+                                            .otherMouseDown, .otherMouseDragged, .otherMouseUp]
+        outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { event in
             let location = NSEvent.mouseLocation
-            Task { @MainActor in handleOutsideClick(at: location) }
+            let type = event.type
+            Task { @MainActor in handleOutsidePointer(type: type, at: location) }
         }
         outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { event in
             let location = NSEvent.mouseLocation
-            Task { @MainActor in handleOutsideClick(at: location) }
+            let type = event.type
+            Task { @MainActor in handleOutsidePointer(type: type, at: location) }
             return event
         }
     }
@@ -581,31 +587,53 @@ struct ContentView: View {
         if let monitor = outsideClickLocalMonitor { NSEvent.removeMonitor(monitor) }
         outsideClickGlobalMonitor = nil
         outsideClickLocalMonitor = nil
+        outsidePress = nil
+        outsidePressMoved = false
     }
 
-    private func handleOutsideClick(at location: NSPoint) {
-        guard usesIslandSurface, vm.notchState == .open,
-              !vm.isBatteryPopoverActive, !SharingStateManager.shared.preventNotchClose,
-              NSApp.modalWindow == nil, let screen = getScreenFrame(vm.screenUUID) else { return }
+    private func isOutsideIsland(_ location: NSPoint) -> Bool {
+        guard let screen = getScreenFrame(vm.screenUUID) else { return false }
         let inset = dynamicIslandTopInset(screenUUID: vm.screenUUID)
         let scale = dynamicIslandExpandedScale(screenUUID: vm.screenUUID)
         let size = CGSize(width: 396 * scale, height: 186 * scale)
-        let islandBounds = CGRect(x: screen.midX - size.width / 2,
-                                  y: screen.maxY - inset - size.height,
-                                  width: size.width, height: size.height)
-        guard !islandBounds.contains(location) else { return }
+        let bounds = CGRect(x: screen.midX - size.width / 2,
+                            y: screen.maxY - inset - size.height,
+                            width: size.width, height: size.height)
+        return !bounds.contains(location)
+    }
 
+    private func handleOutsidePointer(type: NSEvent.EventType, at location: NSPoint) {
+        guard usesIslandSurface, vm.notchState == .open else { return }
+        switch type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            outsidePress = isOutsideIsland(location) ? location : nil
+            outsidePressMoved = false
+        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            if let start = outsidePress, hypot(location.x - start.x, location.y - start.y) > 5 {
+                outsidePressMoved = true
+            }
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+            let isOutsideClick = outsidePress != nil && !outsidePressMoved && isOutsideIsland(location)
+            outsidePress = nil
+            outsidePressMoved = false
+            guard isOutsideClick, !ShelfSelectionModel.shared.isDragging,
+                  !vm.anyDropZoneTargeting, !vm.isBatteryPopoverActive,
+                  !SharingStateManager.shared.preventNotchClose, NSApp.modalWindow == nil else { return }
+            collapseAfterOutsideClick(at: location)
+        default: break
+        }
+    }
+
+    private func collapseAfterOutsideClick(at location: NSPoint) {
+        guard let screen = getScreenFrame(vm.screenUUID) else { return }
         hoverTask?.cancel()
         withAnimation(animationSpring) {
-            // Show the collapsed pill first, even if the pointer already left.
             isHovering = true
             vm.close()
         }
-        let hotArea = CGRect(x: screen.midX - 190, y: screen.maxY - 14,
-                             width: 380, height: 14)
-        let pillWidth: CGFloat = 320
-        let pillArea = CGRect(x: screen.midX - pillWidth / 2,
-                              y: screen.maxY - inset - 37, width: pillWidth, height: 37)
+        let inset = dynamicIslandTopInset(screenUUID: vm.screenUUID)
+        let hotArea = CGRect(x: screen.midX - 190, y: screen.maxY - 14, width: 380, height: 14)
+        let pillArea = CGRect(x: screen.midX - 160, y: screen.maxY - inset - 37, width: 320, height: 37)
         if !hotArea.contains(location) && !pillArea.contains(location) {
             hoverTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1))

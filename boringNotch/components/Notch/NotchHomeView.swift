@@ -720,11 +720,11 @@ struct DynamicIslandSurface: View {
                 .stroke(.white.opacity(expanded ? 0.10 : 0.07), lineWidth: 0.5))
             .shadow(color: .black.opacity(expanded ? 0.55 : 0.28), radius: expanded ? 20 : 9, y: expanded ? 12 : 6)
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .onTapGesture {
+            .simultaneousGesture(TapGesture().onEnded {
                 if !expanded {
                     withAnimation(spring) { vm.open() }
                 }
-            }
+            })
     }
 
     @ViewBuilder
@@ -892,17 +892,20 @@ private struct IslandEqualizer: View {
     }
 }
 
-// This is a separate app timer, not Apple Clock state. Notification permission
-// is requested only when a timer is started; never report success if scheduling fails.
+// This timer belongs to the island; it does not read or modify Apple Clock.
 @MainActor
-private final class IslandTimer: ObservableObject {
+final class IslandTimer: ObservableObject {
     static let shared = IslandTimer()
-    private let notificationID = "dynamic-island-timer"
+    static let notificationPrefix = "dynamic-island-timer."
+    static let ringtones = ["Glass", "Ping", "Hero", "Basso", "Pop", "Submarine", "Tink"]
     private let defaults = UserDefaults.standard
+    private var localAlarm: Timer?
+    private var activeSound: NSSound?
+    private var requestID: String?
     @Published private(set) var endDate: Date?
     @Published private(set) var pausedRemaining: TimeInterval = 0
+    @Published private(set) var totalDuration: TimeInterval = 0
     @Published private(set) var hasTimer = false
-    @Published private(set) var busy = false
     @Published var errorMessage: String?
 
     var isPaused: Bool { hasTimer && endDate == nil }
@@ -911,7 +914,11 @@ private final class IslandTimer: ObservableObject {
         hasTimer = defaults.bool(forKey: "islandTimerActive")
         endDate = defaults.object(forKey: "islandTimerEnd") as? Date
         pausedRemaining = defaults.double(forKey: "islandTimerPausedRemaining")
+        totalDuration = defaults.double(forKey: "islandTimerTotalDuration")
+        requestID = defaults.string(forKey: "islandTimerNotificationID")
+        if totalDuration <= 0 { totalDuration = max(remaining(), 1) }
         if hasTimer && endDate == nil && pausedRemaining <= 0 { hasTimer = false }
+        armLocalAlarm()
     }
 
     func remaining(at date: Date = Date()) -> TimeInterval {
@@ -919,61 +926,142 @@ private final class IslandTimer: ObservableObject {
     }
 
     func formattedRemaining(at date: Date) -> String {
-        let seconds = Int(ceil(remaining(at: date)))
+        let seconds = Int(min(359_999, ceil(remaining(at: date))))
         return seconds >= 3600
             ? String(format: "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
             : String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    func start(minutes: Int) { schedule(seconds: TimeInterval(minutes * 60)) }
+    func start(minutes: Int) { start(seconds: TimeInterval(minutes * 60)) }
+
+    func start(seconds: TimeInterval) {
+        guard seconds.isFinite, seconds >= 1, seconds <= 86_399 else { return }
+        cancelNotification()
+        totalDuration = seconds
+        pausedRemaining = 0
+        endDate = Date().addingTimeInterval(seconds)
+        hasTimer = true
+        errorMessage = nil
+        save()
+        armLocalAlarm()
+        scheduleNotification()
+    }
 
     func pause() {
         guard hasTimer, endDate != nil else { return }
         let timeLeft = remaining()
         guard timeLeft > 0 else { return }
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [notificationID])
+        cancelNotification()
+        localAlarm?.invalidate()
+        localAlarm = nil
         pausedRemaining = timeLeft
         endDate = nil
         save()
     }
 
-    func resume() { if isPaused && pausedRemaining > 0 { schedule(seconds: pausedRemaining) } }
+    func resume() {
+        guard isPaused, pausedRemaining > 0 else { return }
+        endDate = Date().addingTimeInterval(pausedRemaining)
+        pausedRemaining = 0
+        save()
+        armLocalAlarm()
+        scheduleNotification()
+    }
 
     func cancel() {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [notificationID])
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationID])
+        cancelNotification()
+        localAlarm?.invalidate()
+        localAlarm = nil
+        activeSound?.stop()
+        activeSound = nil
         hasTimer = false
         endDate = nil
         pausedRemaining = 0
+        totalDuration = 0
         save()
     }
 
-    private func schedule(seconds: TimeInterval) {
-        guard !busy, seconds > 0 else { return }
-        busy = true
+    func ringtoneChanged() {
+        guard hasTimer, endDate != nil, remaining() > 0 else { return }
+        cancelNotification()
+        scheduleNotification()
+    }
+
+    private func armLocalAlarm() {
+        localAlarm?.invalidate()
+        guard hasTimer, let endDate, endDate > Date() else { return }
+        let alarm = Timer(fire: endDate, interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.playRingtone() }
+        }
+        localAlarm = alarm
+        RunLoop.main.add(alarm, forMode: .common)
+    }
+
+    func playRingtone() {
+        let selected = Defaults[.islandTimerRingtone]
+        let name = Self.ringtones.contains(selected) ? selected : "Glass"
+        guard let sound = NSSound(named: NSSound.Name(name)) else { NSSound.beep(); return }
+        activeSound = sound
+        sound.play()
+    }
+
+    private func cancelNotification() {
+        if let requestID {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [requestID])
+        }
+        // Also remove the fixed identifier used by the previous build.
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["dynamic-island-timer"])
+        requestID = nil
+        defaults.removeObject(forKey: "islandTimerNotificationID")
+    }
+
+    private func scheduleNotification() {
+        let id = Self.notificationPrefix + UUID().uuidString
+        requestID = id
+        defaults.set(id, forKey: "islandTimerNotificationID")
         Task { @MainActor in
-            defer { busy = false }
             do {
                 let center = UNUserNotificationCenter.current()
                 let allowed = try await center.requestAuthorization(options: [.alert, .sound])
+                guard requestID == id, hasTimer, endDate != nil else { return }
                 guard allowed else {
-                    errorMessage = "Allow notifications for Boring Notch in System Settings to use the island timer. This timer is separate from Apple Clock."
+                    errorMessage = "Your timer is running, but notifications are off. Keep Boring Notch open to hear it, or enable notifications in System Settings."
                     return
                 }
+                let seconds = remaining()
+                guard seconds > 0 else { return }
                 let content = UNMutableNotificationContent()
                 content.title = "Island timer"
                 content.body = "Time is up."
-                content.sound = .default
+                content.sound = notificationSound()
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, seconds), repeats: false)
-                let request = UNNotificationRequest(identifier: notificationID, content: content, trigger: trigger)
-                try await center.add(request)
-                endDate = Date().addingTimeInterval(seconds)
-                pausedRemaining = 0
-                hasTimer = true
-                save()
+                try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+                // A pause or cancel may have happened while add was in flight.
+                if requestID != id { center.removePendingNotificationRequests(withIdentifiers: [id]) }
             } catch {
-                errorMessage = "Could not schedule the timer notification: \(error.localizedDescription)"
+                guard requestID == id else { return }
+                errorMessage = "Your timer is running, but its notification could not be scheduled. Keep Boring Notch open to hear it. \(error.localizedDescription)"
             }
+        }
+    }
+
+    private func notificationSound() -> UNNotificationSound {
+        let selected = Defaults[.islandTimerRingtone]
+        let name = Self.ringtones.contains(selected) ? selected : "Glass"
+        let filename = name + ".aiff"
+        let source = URL(fileURLWithPath: "/System/Library/Sounds").appendingPathComponent(filename)
+        guard let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first else { return .default }
+        let folder = library.appendingPathComponent("Sounds", isDirectory: true)
+        let destination = folder.appendingPathComponent("IslandTimer-" + filename)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.copyItem(at: source, to: destination)
+            }
+            return UNNotificationSound(named: UNNotificationSoundName(rawValue: destination.lastPathComponent))
+        } catch {
+            NSLog("Island timer: could not prepare notification sound: %@", error.localizedDescription)
+            return .default
         }
     }
 
@@ -981,6 +1069,7 @@ private final class IslandTimer: ObservableObject {
         defaults.set(hasTimer, forKey: "islandTimerActive")
         defaults.set(endDate, forKey: "islandTimerEnd")
         defaults.set(pausedRemaining, forKey: "islandTimerPausedRemaining")
+        defaults.set(totalDuration, forKey: "islandTimerTotalDuration")
     }
 }
 
@@ -995,6 +1084,10 @@ struct DynamicIslandHomeView: View {
     @State private var seekValue: Double = 0
     @State private var dragging = false
     @State private var lastDragged = Date.distantPast
+    @State private var editingCustomTimer = false
+    @State private var customHours = 0
+    @State private var customMinutes = 5
+    @State private var customSeconds = 0
     private enum Page { case music, home, shelf }
     private var hasMedia: Bool {
         // A paused track remains controllable after the compact activity goes idle.
@@ -1106,7 +1199,16 @@ struct DynamicIslandHomeView: View {
         }.frame(maxHeight: .infinity, alignment: .top)
     }
 
+    @ViewBuilder
     private var homePage: some View {
+        if editingCustomTimer {
+            customTimerEditor
+        } else {
+            timerHomePage
+        }
+    }
+
+    private var timerHomePage: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
@@ -1132,39 +1234,92 @@ struct DynamicIslandHomeView: View {
             Spacer(minLength: 7)
             if timer.hasTimer {
                 HStack(spacing: 12) {
-                    Image(systemName: "timer").font(.system(size: 21)).foregroundStyle(orange)
+                    ZStack {
+                        Circle().stroke(orange.opacity(0.2), lineWidth: 4)
+                        Circle().trim(from: 0, to: min(1, max(0, timer.remaining(at: context.date) / max(1, timer.totalDuration))))
+                            .stroke(orange, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Image(systemName: "timer").font(.system(size: 17)).foregroundStyle(orange)
+                    }.frame(width: 49, height: 49)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(timer.formattedRemaining(at: context.date)).font(.system(size: 20, weight: .semibold)).monospacedDigit()
-                        Text(timer.remaining(at: context.date) == 0 ? "Time's up · Island timer" : (timer.isPaused ? "Paused · Island timer" : "Island timer · not Clock"))
-                            .font(.system(size: 10)).foregroundStyle(.gray)
+                        Text(timer.formattedRemaining(at: context.date))
+                            .font(.system(size: 25, weight: .semibold)).monospacedDigit().foregroundStyle(orange)
+                        Text(timer.remaining(at: context.date) == 0 ? "Time's up · Island timer" : (timer.isPaused ? "Paused · Island timer" : "Island timer"))
+                            .font(.system(size: 11)).foregroundStyle(.gray)
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                     if timer.remaining(at: context.date) > 0 {
                         Button { timer.isPaused ? timer.resume() : timer.pause() } label: {
                             Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
-                                .frame(width: 30, height: 30).background(orange.opacity(0.18), in: Circle())
-                        }.disabled(timer.busy).help(timer.isPaused ? "Resume timer" : "Pause timer")
+                                .frame(width: 36, height: 36).background(orange.opacity(0.18), in: Circle())
+                                .foregroundStyle(orange)
+                        }.accessibilityLabel(timer.isPaused ? "Resume timer" : "Pause timer")
                     }
                     Button { timer.cancel() } label: {
-                        Image(systemName: "xmark").frame(width: 30, height: 30)
+                        Image(systemName: "xmark").frame(width: 36, height: 36)
                             .background(.white.opacity(0.1), in: Circle())
-                    }.disabled(timer.busy).help("Cancel timer")
+                    }.accessibilityLabel("Cancel timer")
                 }.buttonStyle(IslandPressStyle())
             } else {
-                Text("START ISLAND TIMER · NOT CLOCK").font(.system(size: 10, weight: .semibold)).tracking(1.0).foregroundStyle(.gray)
-                HStack(spacing: 10) {
+                Text("START ISLAND TIMER").font(.system(size: 10, weight: .semibold)).tracking(1.0).foregroundStyle(.gray)
+                HStack(spacing: 6) {
                     ForEach([1, 5, 10, 30], id: \.self) { minutes in
                         Button { timer.start(minutes: minutes) } label: {
-                            (Text("\(minutes)").font(.system(size: 17, weight: .semibold)) + Text(" min").font(.system(size: 12, weight: .semibold)))
-                                .frame(maxWidth: .infinity).frame(height: 44)
+                            (Text("\(minutes)").font(.system(size: 16, weight: .semibold)) + Text(" min").font(.system(size: 10, weight: .semibold)))
+                                .frame(maxWidth: .infinity).frame(height: 42)
                                 .background(orange.opacity(0.17), in: Capsule())
                         }.buttonStyle(IslandPressStyle()).foregroundStyle(orange)
-                            .disabled(timer.busy)
                             .accessibilityLabel("Start \(minutes) minute island timer")
                     }
+                    Button { editingCustomTimer = true } label: {
+                        Image(systemName: "plus").font(.system(size: 16, weight: .semibold))
+                            .frame(width: 40, height: 42).background(orange.opacity(0.17), in: Capsule())
+                    }.buttonStyle(IslandPressStyle()).foregroundStyle(orange)
+                        .accessibilityLabel("Custom timer").help("Custom timer")
                 }.padding(.top, 7)
             }
         }.frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    private var customTimerEditor: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Button { editingCustomTimer = false } label: {
+                    Image(systemName: "chevron.left").frame(width: 24, height: 24)
+                }.accessibilityLabel("Back")
+                Text("Custom timer").font(.system(size: 14, weight: .semibold))
+                Spacer()
+                Button("Start") {
+                    let seconds = customHours * 3600 + customMinutes * 60 + customSeconds
+                    timer.start(seconds: TimeInterval(seconds))
+                    editingCustomTimer = false
+                }
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(orange)
+                .disabled(customHours == 0 && customMinutes == 0 && customSeconds == 0)
+            }
+            HStack(spacing: 16) {
+                customTimeColumn("hours", value: $customHours, max: 23)
+                Text(":").font(.system(size: 20, weight: .medium))
+                customTimeColumn("minutes", value: $customMinutes, max: 59)
+                Text(":").font(.system(size: 20, weight: .medium))
+                customTimeColumn("seconds", value: $customSeconds, max: 59)
+            }.frame(maxWidth: .infinity)
+        }
+        .buttonStyle(IslandPressStyle())
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func customTimeColumn(_ label: String, value: Binding<Int>, max: Int) -> some View {
+        VStack(spacing: 1) {
+            Button { value.wrappedValue = min(max, value.wrappedValue + 1) } label: {
+                Image(systemName: "chevron.up").frame(width: 38, height: 21).contentShape(Rectangle())
+            }.accessibilityLabel("Increase \(label)")
+            Text(String(format: "%02d", value.wrappedValue)).font(.system(size: 20, weight: .semibold)).monospacedDigit()
+            Button { value.wrappedValue = Swift.max(0, value.wrappedValue - 1) } label: {
+                Image(systemName: "chevron.down").frame(width: 38, height: 21).contentShape(Rectangle())
+            }.accessibilityLabel("Decrease \(label)")
+            Text(label.uppercased()).font(.system(size: 8, weight: .medium)).foregroundStyle(.gray)
         }
     }
 

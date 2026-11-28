@@ -51,6 +51,9 @@ struct SettingsView: View {
                 NavigationLink(value: "Shelf") {
                     Label("Shelf", systemImage: "books.vertical")
                 }
+                NavigationLink(value: "Timer") {
+                    Label("Timer", systemImage: "timer")
+                }
                 NavigationLink(value: "Shortcuts") {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
@@ -85,6 +88,8 @@ struct SettingsView: View {
                     Charge()
                 case "Shelf":
                     Shelf()
+                case "Timer":
+                    IslandTimerSettings()
                 case "Shortcuts":
                     Shortcuts()
                 case "Extensions":
@@ -284,8 +289,8 @@ struct GeneralSettings: View {
             Defaults.Toggle(key: .enableGestures) {
                 Text("Enable gestures")
             }
-                .disabled(!openNotchOnHover)
-            if enableGestures {
+                .disabled(!openNotchOnHover || dynamicIslandStyle)
+            if enableGestures && !dynamicIslandStyle {
                 Toggle("Change media with horizontal gestures", isOn: .constant(false))
                     .disabled(true)
                 Defaults.Toggle(key: .closeGestureEnabled) {
@@ -309,9 +314,9 @@ struct GeneralSettings: View {
                 customBadge(text: "Beta")
             }
         } footer: {
-            Text(
-                "Two-finger swipe up on notch to close, two-finger swipe down on notch to open when **Open notch on hover** option is disabled"
-            )
+            Text(dynamicIslandStyle
+                 ? "In Dynamic Island mode, click outside to close. Gestures remain available in classic mode."
+                 : "Two-finger swipe up on notch to close, two-finger swipe down on notch to open when **Open notch on hover** option is disabled")
             .multilineTextAlignment(.trailing)
             .foregroundStyle(.secondary)
             .font(.caption)
@@ -592,6 +597,35 @@ struct HUD: View {
                 accessibilityAuthorized = granted
             }
         }
+    }
+}
+
+struct IslandTimerSettings: View {
+    @Default(.islandTimerRingtone) private var ringtone
+    @State private var previewSound: NSSound?
+
+    var body: some View {
+        Form {
+            Section("Island timer sound") {
+                Picker("Ringtone", selection: $ringtone) {
+                    ForEach(IslandTimer.ringtones, id: \.self) { name in
+                        Text(name).tag(name)
+                    }
+                }
+                .onChange(of: ringtone) { _, _ in IslandTimer.shared.ringtoneChanged() }
+                Button("Preview sound") {
+                    previewSound?.stop()
+                    previewSound = NSSound(named: NSSound.Name(ringtone))
+                    if let previewSound { previewSound.play() } else { NSSound.beep() }
+                }
+            }
+            Section {
+                Text("This timer belongs to Boring Notch and is separate from Apple Clock. For alerts while the app is closed, allow notifications and sounds in System Settings. Focus and system sound settings may affect alerts. Test before relying on it.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accentColor(.effectiveAccent)
+        .navigationTitle("Timer")
     }
 }
 

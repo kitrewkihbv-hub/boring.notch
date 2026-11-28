@@ -141,7 +141,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound])
+        // The local alarm already plays the selected sound while the app runs.
+        let isIslandTimer = notification.request.identifier.hasPrefix(IslandTimer.notificationPrefix)
+            || notification.request.identifier == "dynamic-island-timer"
+        completionHandler(isIslandTimer ? [.banner] : [.banner, .sound])
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -369,6 +372,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Show and play local timer notifications even while the app is active.
         UNUserNotificationCenter.current().delegate = self
+        _ = IslandTimer.shared  // Restore an active local timer on launch.
         LaunchDiagnostics.shared.checkpoint("Configuring the application")
 
         NotificationCenter.default.addObserver(
