@@ -169,3 +169,26 @@ jobs:
             cat "$RUNNER_TEMP/original-launch.log"
             exit 1
           fi
+
+  original-release-inspection:
+    runs-on: macos-26
+    steps:
+      - name: Inspect original version 2.7.3 release
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --output "$RUNNER_TEMP/original.dmg" \
+            https://github.com/TheBoredTeam/boring.notch/releases/download/v2.7.3/boringNotch.dmg
+          mkdir -p "$RUNNER_TEMP/original-volume"
+          hdiutil attach "$RUNNER_TEMP/original.dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/original-volume" > /dev/null
+          trap 'hdiutil detach "$RUNNER_TEMP/original-volume" -quiet || true' EXIT
+          APP=$(find "$RUNNER_TEMP/original-volume" -maxdepth 2 -name 'Boring Notch.app' -type d -print -quit)
+          if [ -z "$APP" ]; then echo '::error::Original release app not found in disk image'; exit 1; fi
+          BINARY="$APP/Contents/MacOS/Boring Notch"
+          echo "::notice title=Original release architecture::$(lipo -archs "$BINARY")"
+          signing=$(codesign -dv --verbose=4 "$APP" 2>&1 | grep -E '^(Signature|TeamIdentifier|Authority)=' | tr '\n' ' ')
+          echo "::notice title=Original release signing::$signing"
+          if codesign --verify --deep --strict "$APP"; then
+            echo "::notice title=Original release signature::Original release passed signature verification."
+          else
+            echo "::warning title=Original release signature::Original release did not pass strict signature verification."
+          fi
