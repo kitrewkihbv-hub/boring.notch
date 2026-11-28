@@ -9,6 +9,7 @@
 import Combine
 import Defaults
 import SwiftUI
+import UserNotifications
 
 // MARK: - Music Player Components
 
@@ -632,11 +633,12 @@ struct DynamicIslandSurface: View {
     @ObservedObject private var coordinator = BoringViewCoordinator.shared
     @ObservedObject private var music = MusicManager.shared
     @ObservedObject private var battery = BatteryStatusViewModel.shared
+    @ObservedObject private var timer = IslandTimer.shared
     @Default(.showNotHumanFace) private var showFace
     @Default(.showPowerStatusNotifications) private var showPowerNotifications
     let isHovering: Bool
 
-    private enum CompactMode { case idle, music, battery, hud, download, face }
+    private enum CompactMode { case idle, music, timer, battery, hud, download, face }
 
     private var mode: CompactMode {
         if coordinator.sneakPeek.show && coordinator.sneakPeek.type != .music && coordinator.sneakPeek.type != .battery {
@@ -647,6 +649,7 @@ struct DynamicIslandSurface: View {
         }
         if coordinator.expandingView.show && coordinator.expandingView.type == .download { return .download }
         if music.isPlaying && coordinator.musicLiveActivityEnabled && !vm.hideOnClosed { return .music }
+        if timer.hasTimer && !vm.hideOnClosed { return .timer }
         if showFace && !vm.hideOnClosed { return .face }
         return .idle
     }
@@ -661,6 +664,7 @@ struct DynamicIslandSurface: View {
         switch mode {
         case .idle: return 126
         case .music, .battery, .download: return 226
+        case .timer: return 190
         case .hud: return 250
         case .face: return 160
         }
@@ -698,13 +702,7 @@ struct DynamicIslandSurface: View {
             .overlay {
                 ZStack {
                     if expanded {
-                        Group {
-                            if coordinator.currentView == .shelf {
-                                DynamicIslandShelfView()
-                            } else {
-                                DynamicIslandHomeView()
-                            }
-                        }
+                        DynamicIslandHomeView()
                         .scaleEffect(openScale)
                         .frame(width: 396 * openScale, height: 186 * openScale)
                         .transition(islandContentTransition)
@@ -738,6 +736,18 @@ struct DynamicIslandSurface: View {
                 Spacer()
                 IslandPlayingDots(isPlaying: music.isPlaying, color: Color(nsColor: music.avgColor))
             }.padding(.leading, 6).padding(.trailing, 15)
+        case .timer:
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                HStack {
+                    Image(systemName: "timer")
+                    Spacer()
+                    Text(timer.formattedRemaining(at: context.date))
+                        .monospacedDigit().fontWeight(.semibold)
+                    if timer.isPaused { Image(systemName: "pause.fill").font(.caption2) }
+                }
+                .foregroundStyle(Color(red: 1, green: 0.62, blue: 0.04))
+                .padding(.horizontal, 15)
+            }
         case .battery:
             HStack {
                 Image(systemName: battery.isCharging ? "battery.100.bolt" : "battery.100")
@@ -813,32 +823,95 @@ private struct IslandPlayingDots: View {
     }
 }
 
-private struct DynamicIslandShelfView: View {
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+// This is a separate app timer, not Apple Clock state. Notification permission
+// is requested only when a timer is started; never report success if scheduling fails.
+@MainActor
+private final class IslandTimer: ObservableObject {
+    static let shared = IslandTimer()
+    private let notificationID = "dynamic-island-timer"
+    private let defaults = UserDefaults.standard
+    @Published private(set) var endDate: Date?
+    @Published private(set) var pausedRemaining: TimeInterval = 0
+    @Published private(set) var hasTimer = false
+    @Published private(set) var busy = false
+    @Published var errorMessage: String?
 
-    var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Button { withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) { coordinator.currentView = .home } } label: {
-                    Image(systemName: "chevron.left").frame(width: 28, height: 28).contentShape(Rectangle())
+    var isPaused: Bool { hasTimer && endDate == nil }
+
+    private init() {
+        hasTimer = defaults.bool(forKey: "islandTimerActive")
+        endDate = defaults.object(forKey: "islandTimerEnd") as? Date
+        pausedRemaining = defaults.double(forKey: "islandTimerPausedRemaining")
+        if hasTimer && endDate == nil && pausedRemaining <= 0 { hasTimer = false }
+    }
+
+    func remaining(at date: Date = Date()) -> TimeInterval {
+        max(0, endDate.map { $0.timeIntervalSince(date) } ?? pausedRemaining)
+    }
+
+    func formattedRemaining(at date: Date) -> String {
+        let seconds = Int(ceil(remaining(at: date)))
+        return seconds >= 3600
+            ? String(format: "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
+            : String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    func start(minutes: Int) { schedule(seconds: TimeInterval(minutes * 60)) }
+
+    func pause() {
+        guard hasTimer, endDate != nil else { return }
+        let timeLeft = remaining()
+        guard timeLeft > 0 else { return }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [notificationID])
+        pausedRemaining = timeLeft
+        endDate = nil
+        save()
+    }
+
+    func resume() { if isPaused && pausedRemaining > 0 { schedule(seconds: pausedRemaining) } }
+
+    func cancel() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [notificationID])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationID])
+        hasTimer = false
+        endDate = nil
+        pausedRemaining = 0
+        save()
+    }
+
+    private func schedule(seconds: TimeInterval) {
+        guard !busy, seconds > 0 else { return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                let center = UNUserNotificationCenter.current()
+                let allowed = try await center.requestAuthorization(options: [.alert, .sound])
+                guard allowed else {
+                    errorMessage = "Allow notifications for Boring Notch in System Settings to use the island timer. This timer is separate from Apple Clock."
+                    return
                 }
-                .accessibilityLabel("Back to home").help("Back to home")
-                Text("Shelf").font(.system(size: 15, weight: .semibold))
-                Spacer()
-                Button { SettingsWindowController.shared.showWindow() } label: {
-                    Image(systemName: "gearshape").frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Settings").help("Settings")
+                let content = UNMutableNotificationContent()
+                content.title = "Island timer"
+                content.body = "Time is up."
+                content.sound = .default
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, seconds), repeats: false)
+                let request = UNNotificationRequest(identifier: notificationID, content: content, trigger: trigger)
+                try await center.add(request)
+                endDate = Date().addingTimeInterval(seconds)
+                pausedRemaining = 0
+                hasTimer = true
+                save()
+            } catch {
+                errorMessage = "Could not schedule the timer notification: \(error.localizedDescription)"
             }
-            .foregroundStyle(.white.opacity(0.8))
-            .buttonStyle(IslandPressStyle())
-            ShelfView(isIslandStyle: true)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 14)
-        .padding(.bottom, 18)
-        .frame(width: 396, height: 186)
-        .foregroundStyle(.white)
+    }
+
+    private func save() {
+        defaults.set(hasTimer, forKey: "islandTimerActive")
+        defaults.set(endDate, forKey: "islandTimerEnd")
+        defaults.set(pausedRemaining, forKey: "islandTimerPausedRemaining")
     }
 }
 
@@ -847,13 +920,13 @@ struct DynamicIslandHomeView: View {
     @ObservedObject private var music = MusicManager.shared
     @ObservedObject private var battery = BatteryStatusViewModel.shared
     @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    @ObservedObject private var timer = IslandTimer.shared
+    @Default(.boringShelf) private var shelfEnabled
     @State private var page: Page = .music
     @State private var seekValue: Double = 0
     @State private var dragging = false
     @State private var lastDragged = Date.distantPast
-    @State private var showClockSetup = false
-
-    private enum Page { case music, home }
+    private enum Page { case music, home, shelf }
     private var hasMedia: Bool {
         // A paused track remains controllable after the compact activity goes idle.
         music.isPlaying || (!music.songTitle.isEmpty && music.songTitle != "I'm Handsome")
@@ -867,10 +940,14 @@ struct DynamicIslandHomeView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Group {
-                if page == .music && hasMedia {
-                    mediaPage.transition(islandContentTransition)
-                } else {
+                switch page {
+                case .music:
+                    if hasMedia { mediaPage.transition(islandContentTransition) }
+                    else { emptyMediaPage.transition(islandContentTransition) }
+                case .home:
                     homePage.transition(islandContentTransition)
+                case .shelf:
+                    shelfPage.transition(islandContentTransition)
                 }
             }
             .padding(.horizontal, 24)
@@ -880,18 +957,38 @@ struct DynamicIslandHomeView: View {
         }
         .frame(width: 396, height: 186)
         .foregroundStyle(.white)
-        .onAppear { page = hasMedia ? .music : .home }
-        .onChange(of: hasMedia) { _, available in
+        .onAppear { page = coordinator.currentView == .shelf && shelfEnabled ? .shelf : (hasMedia ? .music : .home) }
+        .onChange(of: coordinator.currentView) { _, view in
             withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-                if !available { page = .home }
-                else { page = .music }
+                if view == .shelf && shelfEnabled { page = .shelf }
+                else if page == .shelf { page = .home }
             }
         }
-        .alert("Set up Clock timers", isPresented: $showClockSetup) {
-            Button("Open Shortcuts") { NSWorkspace.shared.open(URL(string: "shortcuts://")!) }
-            Button("OK", role: .cancel) { }
+        .onChange(of: shelfEnabled) { _, enabled in
+            if !enabled && page == .shelf { selectPage(.home) }
+        }
+        .alert("Island timer", isPresented: Binding(
+            get: { timer.errorMessage != nil },
+            set: { if !$0 { timer.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { timer.errorMessage = nil }
         } message: {
-            Text("Create a shortcut named Island Timer that receives text input and uses it as minutes in Clock's Start Timer action. Then try again. You can manage the timer in Clock.")
+            Text(timer.errorMessage ?? "")
+        }
+    }
+
+    private var emptyMediaPage: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "music.note").font(.system(size: 23))
+            Text("Nothing playing").font(.system(size: 15, weight: .semibold))
+            Text("Play something to see it here").font(.system(size: 12)).foregroundStyle(.gray)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var shelfPage: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Shelf").font(.system(size: 15, weight: .semibold))
+            ShelfView(isIslandStyle: true)
         }
     }
 
@@ -964,33 +1061,41 @@ struct DynamicIslandHomeView: View {
                 }
             }
             Spacer(minLength: 7)
-            Text("START CLOCK TIMER").font(.system(size: 10, weight: .semibold)).tracking(1.2).foregroundStyle(.gray)
-            HStack(spacing: 10) {
-                ForEach([1, 5, 10, 30], id: \.self) { minutes in
-                    Button { startClockTimer(minutes: minutes) } label: {
-                        (Text("\(minutes)").font(.system(size: 17, weight: .semibold)) + Text(" min").font(.system(size: 12, weight: .semibold)))
-                            .frame(maxWidth: .infinity).frame(height: 44)
-                            .background(orange.opacity(0.17), in: Capsule())
-                    }.buttonStyle(IslandPressStyle()).foregroundStyle(orange)
-                    .accessibilityLabel("Start \(minutes) minute Clock timer")
-                }
-            }.padding(.top, 7)
+            if timer.hasTimer {
+                HStack(spacing: 12) {
+                    Image(systemName: "timer").font(.system(size: 21)).foregroundStyle(orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(timer.formattedRemaining(at: context.date)).font(.system(size: 20, weight: .semibold)).monospacedDigit()
+                        Text(timer.remaining(at: context.date) == 0 ? "Time's up · Island timer" : (timer.isPaused ? "Paused · Island timer" : "Island timer · not Clock"))
+                            .font(.system(size: 10)).foregroundStyle(.gray)
+                    }
+                    Spacer()
+                    if timer.remaining(at: context.date) > 0 {
+                        Button { timer.isPaused ? timer.resume() : timer.pause() } label: {
+                            Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
+                                .frame(width: 30, height: 30).background(orange.opacity(0.18), in: Circle())
+                        }.disabled(timer.busy).help(timer.isPaused ? "Resume timer" : "Pause timer")
+                    }
+                    Button { timer.cancel() } label: {
+                        Image(systemName: "xmark").frame(width: 30, height: 30)
+                            .background(.white.opacity(0.1), in: Circle())
+                    }.disabled(timer.busy).help("Cancel timer")
+                }.buttonStyle(IslandPressStyle())
+            } else {
+                Text("START ISLAND TIMER · NOT CLOCK").font(.system(size: 10, weight: .semibold)).tracking(1.0).foregroundStyle(.gray)
+                HStack(spacing: 10) {
+                    ForEach([1, 5, 10, 30], id: \.self) { minutes in
+                        Button { timer.start(minutes: minutes) } label: {
+                            (Text("\(minutes)").font(.system(size: 17, weight: .semibold)) + Text(" min").font(.system(size: 12, weight: .semibold)))
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .background(orange.opacity(0.17), in: Capsule())
+                        }.buttonStyle(IslandPressStyle()).foregroundStyle(orange)
+                            .disabled(timer.busy)
+                            .accessibilityLabel("Start \(minutes) minute island timer")
+                    }
+                }.padding(.top, 7)
+            }
         }.frame(maxHeight: .infinity, alignment: .top)
-        }
-    }
-
-    private func startClockTimer(minutes: Int) {
-        var components = URLComponents()
-        components.scheme = "shortcuts"
-        components.host = "run-shortcut"
-        components.queryItems = [
-            URLQueryItem(name: "name", value: "Island Timer"),
-            URLQueryItem(name: "input", value: "text"),
-            URLQueryItem(name: "text", value: String(minutes))
-        ]
-        guard let url = components.url, NSWorkspace.shared.open(url) else {
-            showClockSetup = true
-            return
         }
     }
 
@@ -1000,42 +1105,43 @@ struct DynamicIslandHomeView: View {
     }
 
     private var footer: some View {
-        HStack {
-            if Defaults[.boringShelf] {
-                Button { coordinator.currentView = .shelf } label: {
-                    Image(systemName: "tray").frame(width: 24, height: 24).contentShape(Rectangle())
-                }
-                    .help("Open Shelf")
-            }
-            Spacer()
-            if hasMedia {
+        ZStack {
+            HStack(spacing: 2) {
                 pageButton(.music, label: "Now playing")
-                pageButton(.home, label: "Clock and timer")
+                pageButton(.home, label: "Clock and island timer")
+                if shelfEnabled { pageButton(.shelf, label: "Shelf") }
             }
-            Spacer()
-            Button { openClock() } label: {
-                Image(systemName: "clock").frame(width: 24, height: 24).contentShape(Rectangle())
+            HStack {
+                if shelfEnabled {
+                    Button { selectPage(.shelf) } label: {
+                        Image(systemName: "tray").frame(width: 24, height: 24).contentShape(Rectangle())
+                    }.accessibilityLabel("Open Shelf").help("Open Shelf")
+                }
+                Spacer()
+                Button { openClock() } label: {
+                    Image(systemName: "clock").frame(width: 24, height: 24).contentShape(Rectangle())
+                }.accessibilityLabel("Open Apple Clock").help("Open Apple Clock")
+                Button { SettingsWindowController.shared.showWindow() } label: {
+                    Image(systemName: "gearshape").frame(width: 24, height: 24).contentShape(Rectangle())
+                }.accessibilityLabel("Settings").help("Settings")
             }
-                .help("Open Clock to view or manage timers")
-                .accessibilityLabel("Open Clock")
-            Button { showClockSetup = true } label: {
-                Image(systemName: "questionmark.circle").frame(width: 24, height: 24).contentShape(Rectangle())
-            }
-                .help("Clock timer setup")
-            Button { SettingsWindowController.shared.showWindow() } label: {
-                Image(systemName: "gearshape").frame(width: 24, height: 24).contentShape(Rectangle())
-            }
-                .help("Settings")
         }
         .font(.system(size: 10)).foregroundStyle(.gray)
         .buttonStyle(IslandPressStyle()).padding(.horizontal, 27)
     }
 
+    private func selectPage(_ target: Page) {
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+            page = target
+            coordinator.currentView = target == .shelf ? .shelf : .home
+        }
+    }
+
     private func pageButton(_ target: Page, label: String) -> some View {
-        Button { withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) { page = target } } label: {
+        Button { selectPage(target) } label: {
             Circle().fill(page == target ? .white : .gray.opacity(0.6)).frame(width: 6, height: 6)
-                .frame(width: 14, height: 14).contentShape(Rectangle())
-        }.accessibilityLabel(label)
+                .frame(width: 20, height: 24).contentShape(Rectangle())
+        }.accessibilityLabel(label).help(label)
     }
 
     private func mediaButton(_ icon: String, label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
