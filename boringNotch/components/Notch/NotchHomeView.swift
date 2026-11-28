@@ -6,6 +6,7 @@
 //  Modified by Harsh Vardhan Goswami & Richard Kunkli & Mustafa Ramadan
 //
 
+import AVFoundation
 import Combine
 import Defaults
 import SwiftUI
@@ -892,6 +893,96 @@ private struct IslandEqualizer: View {
     }
 }
 
+// Ringtones stay in the app container, so access survives a restart without
+// holding access to the original file selected by the user.
+@MainActor
+final class IslandRingtoneLibrary: ObservableObject {
+    static let shared = IslandRingtoneLibrary()
+    private let storageKey = "islandTimerCustomRingtones"
+    @Published private(set) var items: [ImportedIslandRingtone] = []
+
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: storageKey),
+           let stored = try? JSONDecoder().decode([ImportedIslandRingtone].self, from: data) {
+            items = stored
+        }
+    }
+
+    static var audioDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("BoringNotch/Ringtones", isDirectory: true)
+    }
+    static var soundsDirectory: URL {
+        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Sounds", isDirectory: true)
+    }
+    static func selection(for item: ImportedIslandRingtone) -> String { "custom:" + item.id.uuidString }
+
+    func item(for selection: String) -> ImportedIslandRingtone? {
+        items.first { Self.selection(for: $0) == selection }
+    }
+
+    func importFile(_ source: URL) async throws -> String {
+        let audioDirectory = Self.audioDirectory
+        let soundsDirectory = Self.soundsDirectory
+        let item = try await Task.detached(priority: .userInitiated) {
+            try IslandRingtoneImporter.importFile(source, audioDirectory: audioDirectory, soundsDirectory: soundsDirectory)
+        }.value
+        items.append(item)
+        save()
+        return Self.selection(for: item)
+    }
+
+    func remove(_ item: ImportedIslandRingtone) {
+        let selection = Self.selection(for: item)
+        if Defaults[.islandTimerRingtone] == selection {
+            Defaults[.islandTimerRingtone] = "Glass"
+            IslandTimer.shared.ringtoneChanged()
+        }
+        items.removeAll { $0.id == item.id }
+        save()
+        if item.audioFilename == URL(fileURLWithPath: item.audioFilename).lastPathComponent {
+            try? FileManager.default.removeItem(at: Self.audioDirectory.appendingPathComponent(item.audioFilename))
+        }
+        if item.notificationFilename == URL(fileURLWithPath: item.notificationFilename).lastPathComponent {
+            try? FileManager.default.removeItem(at: Self.soundsDirectory.appendingPathComponent(item.notificationFilename))
+        }
+    }
+
+    func audioURL(for selection: String) -> URL? {
+        if let item = item(for: selection), item.audioFilename == URL(fileURLWithPath: item.audioFilename).lastPathComponent {
+            return Self.audioDirectory.appendingPathComponent(item.audioFilename)
+        }
+        let name = IslandTimer.ringtones.contains(selection) ? selection : "Glass"
+        return URL(fileURLWithPath: "/System/Library/Sounds").appendingPathComponent(name + ".aiff")
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(items) { UserDefaults.standard.set(data, forKey: storageKey) }
+    }
+}
+
+@MainActor
+final class IslandSoundPlayer: ObservableObject {
+    private var player: AVAudioPlayer?
+
+    func play(selection: String, volume: Double, plays: Int) {
+        stop()
+        guard let url = IslandRingtoneLibrary.shared.audioURL(for: selection),
+              let newPlayer = try? AVAudioPlayer(contentsOf: url) else {
+            NSSound.beep()
+            return
+        }
+        newPlayer.volume = Float(max(0, min(1, volume)))
+        newPlayer.numberOfLoops = max(1, min(10, plays)) - 1
+        player = newPlayer
+        newPlayer.play()
+    }
+
+    func setVolume(_ value: Double) { player?.volume = Float(max(0, min(1, value))) }
+    func stop() { player?.stop(); player = nil }
+}
+
 // This timer belongs to the island; it does not read or modify Apple Clock.
 @MainActor
 final class IslandTimer: ObservableObject {
@@ -900,7 +991,7 @@ final class IslandTimer: ObservableObject {
     static let ringtones = ["Glass", "Ping", "Hero", "Basso", "Pop", "Submarine", "Tink"]
     private let defaults = UserDefaults.standard
     private var localAlarm: Timer?
-    private var activeSound: NSSound?
+    private let soundPlayer = IslandSoundPlayer()
     private var requestID: String?
     @Published private(set) var endDate: Date?
     @Published private(set) var pausedRemaining: TimeInterval = 0
@@ -972,8 +1063,7 @@ final class IslandTimer: ObservableObject {
         cancelNotification()
         localAlarm?.invalidate()
         localAlarm = nil
-        activeSound?.stop()
-        activeSound = nil
+        soundPlayer.stop()
         hasTimer = false
         endDate = nil
         pausedRemaining = 0
@@ -998,12 +1088,11 @@ final class IslandTimer: ObservableObject {
     }
 
     func playRingtone() {
-        let selected = Defaults[.islandTimerRingtone]
-        let name = Self.ringtones.contains(selected) ? selected : "Glass"
-        guard let sound = NSSound(named: NSSound.Name(name)) else { NSSound.beep(); return }
-        activeSound = sound
-        sound.play()
+        soundPlayer.play(selection: Defaults[.islandTimerRingtone],
+                         volume: Defaults[.islandTimerVolume], plays: Defaults[.islandTimerPlays])
     }
+
+    func volumeChanged() { soundPlayer.setVolume(Defaults[.islandTimerVolume]) }
 
     private func cancelNotification() {
         if let requestID {
@@ -1047,6 +1136,11 @@ final class IslandTimer: ObservableObject {
 
     private func notificationSound() -> UNNotificationSound {
         let selected = Defaults[.islandTimerRingtone]
+        if let custom = IslandRingtoneLibrary.shared.item(for: selected),
+           custom.notificationFilename == URL(fileURLWithPath: custom.notificationFilename).lastPathComponent,
+           FileManager.default.fileExists(atPath: IslandRingtoneLibrary.soundsDirectory.appendingPathComponent(custom.notificationFilename).path) {
+            return UNNotificationSound(named: UNNotificationSoundName(rawValue: custom.notificationFilename))
+        }
         let name = Self.ringtones.contains(selected) ? selected : "Glass"
         let filename = name + ".aiff"
         let source = URL(fileURLWithPath: "/System/Library/Sounds").appendingPathComponent(filename)

@@ -13,6 +13,7 @@ import LaunchAtLogin
 import Sparkle
 import SwiftUI
 import SwiftUIIntrospect
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @State private var selectedTab = "General"
@@ -602,7 +603,12 @@ struct HUD: View {
 
 struct IslandTimerSettings: View {
     @Default(.islandTimerRingtone) private var ringtone
-    @State private var previewSound: NSSound?
+    @Default(.islandTimerVolume) private var volume
+    @Default(.islandTimerPlays) private var plays
+    @StateObject private var library = IslandRingtoneLibrary.shared
+    @StateObject private var previewPlayer = IslandSoundPlayer()
+    @State private var importing = false
+    @State private var importError: String?
 
     var body: some View {
         Form {
@@ -611,21 +617,78 @@ struct IslandTimerSettings: View {
                     ForEach(IslandTimer.ringtones, id: \.self) { name in
                         Text(name).tag(name)
                     }
+                    if !library.items.isEmpty {
+                        Divider()
+                        ForEach(library.items) { item in
+                            Text(item.name).tag(IslandRingtoneLibrary.selection(for: item))
+                        }
+                    }
                 }
                 .onChange(of: ringtone) { _, _ in IslandTimer.shared.ringtoneChanged() }
-                Button("Preview sound") {
-                    previewSound?.stop()
-                    previewSound = NSSound(named: NSSound.Name(ringtone))
-                    if let previewSound { previewSound.play() } else { NSSound.beep() }
+                HStack {
+                    Button(importing ? "Importing…" : "Import audio…") { chooseAudio() }
+                        .disabled(importing)
+                    if let item = library.item(for: ringtone) {
+                        Button("Remove imported sound") { library.remove(item) }
+                            .disabled(importing)
+                    }
+                }
+                HStack {
+                    Text("Volume")
+                    Slider(value: $volume, in: 0...1, step: 0.05)
+                    Text("\(Int((volume * 100).rounded()))%")
+                        .monospacedDigit().frame(width: 46, alignment: .trailing)
+                }
+                .onChange(of: volume) { _, value in
+                    previewPlayer.setVolume(value)
+                    IslandTimer.shared.volumeChanged()
+                }
+                Stepper(value: $plays, in: 1...10) {
+                    HStack {
+                        Text("Play count")
+                        Spacer()
+                        Text(plays == 1 ? "Once" : "\(plays) times").foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Button("Preview sound") {
+                        previewPlayer.play(selection: ringtone, volume: volume, plays: plays)
+                    }
+                    Button("Stop preview") { previewPlayer.stop() }
                 }
             }
             Section {
-                Text("This timer belongs to Boring Notch and is separate from Apple Clock. For alerts while the app is closed, allow notifications and sounds in System Settings. Focus and system sound settings may affect alerts. Test before relying on it.")
+                Text("Imported audio is copied into the app. The full file, volume, and play count apply while Boring Notch is running. If the app is closed, macOS plays a notification once using the system notification volume; longer imported sounds are shortened to 29 seconds for that notification.")
+                    .foregroundStyle(.secondary)
+                Text("Island timers are separate from Apple Clock. Allow notifications and sounds in System Settings, and test alerts before relying on them. Focus, sleep, and system sound settings can affect delivery.")
                     .foregroundStyle(.secondary)
             }
         }
         .accentColor(.effectiveAccent)
         .navigationTitle("Timer")
+        .onDisappear { previewPlayer.stop() }
+        .alert("Couldn't import ringtone", isPresented: Binding(
+            get: { importError != nil }, set: { if !$0 { importError = nil } }
+        )) {
+            Button("OK", role: .cancel) { importError = nil }
+        } message: { Text(importError ?? "") }
+    }
+
+    private func chooseAudio() {
+        let panel = NSOpenPanel()
+        panel.title = "Import timer ringtone"
+        panel.message = "Choose an audio file (up to 100 MB)."
+        panel.allowedContentTypes = [.audio]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importing = true
+        Task { @MainActor in
+            defer { importing = false }
+            do { ringtone = try await library.importFile(url) }
+            catch { importError = error.localizedDescription }
+        }
     }
 }
 

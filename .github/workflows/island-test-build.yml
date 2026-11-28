@@ -23,6 +23,10 @@ jobs:
       - name: Configure ad-hoc test build
         run: |
           /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' boringNotch/boringNotch.entitlements
+      - name: Test ringtone imports
+        run: |
+          swiftc boringNotch/helpers/IslandRingtoneImporter.swift .github/scripts/tests/IslandRingtoneImporterTests.swift -o "$RUNNER_TEMP/ringtone-tests"
+          "$RUNNER_TEMP/ringtone-tests"
       - name: Build test app
         run: |
           set -euo pipefail
