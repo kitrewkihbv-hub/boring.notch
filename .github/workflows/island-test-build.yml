@@ -32,6 +32,23 @@ jobs:
           sleep 20
           if kill -0 "$pid" 2>/dev/null; then
             echo "::notice title=Launch smoke test::The app process stayed running for 20 seconds on the GitHub macOS runner."
+            # Window Server availability varies on hosted runners. Report the
+            # window check separately; process survival alone is not a UI test.
+            cat > "$RUNNER_TEMP/check-window.swift" <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          let pid = Int(CommandLine.arguments[1])!
+          let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+          let found = windows.contains { window in
+              guard let owner = window[kCGWindowOwnerPID as String] as? Int, owner == pid,
+                    let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                    let width = bounds["Width"] as? Double,
+                    let height = bounds["Height"] as? Double else { return false }
+              return width >= 300 && height >= 300
+          }
+          print(found ? "::notice title=Window check::A large on-screen app window was found." : "::warning title=Window check::No large on-screen app window was detected on the runner; visual behavior remains unverified.")
+          SWIFT
+            swift "$RUNNER_TEMP/check-window.swift" "$pid" || echo "::warning::Could not inspect runner windows."
             kill "$pid" || true
           else
             wait "$pid"; status=$?

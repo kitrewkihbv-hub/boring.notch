@@ -72,6 +72,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    // A menu-bar app otherwise appears to do nothing when opened a second time.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if coordinator.firstLaunch {
+            showOnboardingWindow()
+        } else {
+            SettingsWindowController.shared.showWindow()
+        }
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         NotificationCenter.default.removeObserver(self)
         if let observer = screenLockedObserver {
@@ -410,15 +420,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        if !Defaults[.showOnAllDisplays] {
-            let viewModel = self.vm
-            let window = createBoringNotchWindow(
-                for: NSScreen.main ?? NSScreen.screens.first!, with: viewModel)
-            self.window = window
-            adjustWindowPosition(changeAlpha: true)
-        } else {
-            adjustWindowPosition(changeAlpha: true)
-        }
+        // A display may not be available yet during startup (for example, after
+        // wake). The screen-change observer will create the window when it appears.
+        adjustWindowPosition(changeAlpha: true)
 
         setupDragDetectors()
 
@@ -432,6 +436,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         {
             DispatchQueue.main.async {
                 self.showOnboardingWindow(step: .musicPermission)
+            }
+        } else if Defaults[.dynamicIslandStyle] && !UserDefaults.standard.bool(forKey: "dynamicIslandDidShowSettings") {
+            // Existing installs have already completed onboarding. Make the new
+            // layout discoverable instead of silently starting as a menu-bar app.
+            UserDefaults.standard.set(true, forKey: "dynamicIslandDidShowSettings")
+            DispatchQueue.main.async {
+                SettingsWindowController.shared.showWindow()
             }
         }
 
