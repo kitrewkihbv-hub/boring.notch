@@ -22,6 +22,23 @@ jobs:
           xcodebuild -project boringNotch.xcodeproj -scheme boringNotch \
             -configuration Release -derivedDataPath "$RUNNER_TEMP/derived" \
             CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+      - name: Launch smoke test
+        run: |
+          set -uo pipefail
+          APP="$RUNNER_TEMP/derived/Build/Products/Release/Boring Notch.app"
+          codesign --verify --deep --strict "$APP" || exit 1
+          "$APP/Contents/MacOS/Boring Notch" > "$RUNNER_TEMP/island-launch.log" 2>&1 &
+          pid=$!
+          sleep 20
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "::notice title=Launch smoke test::The app process stayed running for 20 seconds on the GitHub macOS runner."
+            kill "$pid" || true
+          else
+            wait "$pid"; status=$?
+            echo "::error title=Launch smoke test::The app exited during launch (status $status)."
+            cat "$RUNNER_TEMP/island-launch.log"
+            exit 1
+          fi
       - name: Package app
         run: |
           set -euo pipefail
