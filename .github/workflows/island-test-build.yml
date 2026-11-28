@@ -269,3 +269,22 @@ jobs:
             exit 1
           fi
           kill -KILL "$second" 2>/dev/null || true
+
+  inspect-previous-recovery-build:
+    runs-on: macos-26
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Boring-Notch-Dynamic-Island
+          path: ${{ runner.temp }}/previous-artifact
+          run-id: 46119344916
+          github-token: ${{ github.token }}
+      - name: Identify recovery build
+        run: |
+          set -euo pipefail
+          ditto -x -k "$RUNNER_TEMP/previous-artifact/Boring-Notch-Dynamic-Island.zip" "$RUNNER_TEMP/previous-build"
+          BINARY="$RUNNER_TEMP/previous-build/Boring Notch.app/Contents/MacOS/Boring Notch"
+          echo "::notice title=Recovery build executable SHA-256::$(shasum -a 256 "$BINARY" | awk '{print $1}')"
