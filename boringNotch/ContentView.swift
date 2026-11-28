@@ -125,7 +125,7 @@ struct ContentView: View {
                         handleHover(hovering)
                     }
                     .onTapGesture {
-                        doOpen()
+                        if !usesIslandSurface { doOpen() }
                     }
                     .conditionalModifier(Defaults[.enableGestures]) { view in
                         view
@@ -557,7 +557,10 @@ struct ContentView: View {
                 haptics.toggle()
             }
             
-            guard vm.notchState == .closed,
+            // The widget reveals the compact pill on hover; only a click or
+            // gesture expands it. Keep the original hover setting for classic.
+            guard !dynamicIslandStyle,
+                  vm.notchState == .closed,
                   !coordinator.sneakPeek.show,
                   Defaults[.openNotchOnHover] else { return }
             

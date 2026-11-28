@@ -146,6 +146,7 @@ struct GeneralSettings: View {
     @Default(.automaticallySwitchDisplay) var automaticallySwitchDisplay
     @Default(.enableGestures) var enableGestures
     @Default(.openNotchOnHover) var openNotchOnHover
+    @Default(.dynamicIslandStyle) var dynamicIslandStyle
     
 
     var body: some View {
@@ -323,11 +324,16 @@ struct GeneralSettings: View {
             Defaults.Toggle(key: .openNotchOnHover) {
                 Text("Open notch on hover")
             }
+            .disabled(dynamicIslandStyle)
+            if dynamicIslandStyle {
+                Text("In Dynamic Island mode, hovering reveals the pill; click it to expand. This setting applies to the classic notch.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Defaults.Toggle(key: .enableHaptics) {
                     Text("Enable haptic feedback")
             }
             Toggle("Remember last tab", isOn: $coordinator.openLastTabByDefault)
-            if openNotchOnHover {
+            if openNotchOnHover && !dynamicIslandStyle {
                 Slider(value: $minimumHoverDuration, in: 0...1, step: 0.1) {
                     HStack {
                         Text("Hover delay")
@@ -593,6 +599,7 @@ struct Media: View {
     @Default(.waitInterval) var waitInterval
     @Default(.mediaController) var mediaController
     @ObservedObject var coordinator = BoringViewCoordinator.shared
+    @ObservedObject private var musicManager = MusicManager.shared
     @Default(.hideNotchOption) var hideNotchOption
     @Default(.enableSneakPeek) private var enableSneakPeek
     @Default(.sneakPeekStyles) var sneakPeekStyles
@@ -616,7 +623,9 @@ struct Media: View {
             } header: {
                 Text("Media Source")
             } footer: {
-                if MusicManager.shared.isNowPlayingDeprecated {
+                if musicManager.isNowPlayingDeprecated {
+                    Text("System Now Playing is unavailable on this Mac according to the original media compatibility check. If it was selected, Apple Music is used instead; other sources must be selected below.")
+                        .foregroundStyle(.secondary).font(.caption)
                     HStack {
                         Text("YouTube Music requires this third-party app to be installed: ")
                             .foregroundStyle(.secondary)
@@ -630,7 +639,7 @@ struct Media: View {
                     }
                 } else {
                     Text(
-                        "'Now Playing' was the only option on previous versions and works with all media apps."
+                        "Now Playing follows the system media session, including supported video apps and browsers. Availability and controls depend on macOS and the app reporting playback."
                     )
                     .foregroundStyle(.secondary)
                     .font(.caption)

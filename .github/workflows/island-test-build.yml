@@ -102,6 +102,24 @@ jobs:
           archs=$(lipo -archs "$BINARY") || exit 1
           echo "::notice title=App architectures::$archs"
           codesign --verify --deep --strict "$APP" || exit 1
+          # Probe the same bundled system Now Playing adapter used by the app.
+          # This hosted runner does not prove playback or controls for a user's apps.
+          python3 - "$APP" <<'PYTHON'
+          import os, subprocess, sys
+          app = sys.argv[1]
+          resources = os.path.join(app, "Contents", "Resources")
+          script = os.path.join(resources, "mediaremote-adapter.pl")
+          test_client = os.path.join(resources, "MediaRemoteAdapterTestClient")
+          framework = os.path.join(app, "Contents", "Frameworks", "MediaRemoteAdapter.framework")
+          try:
+              result = subprocess.run(["/usr/bin/perl", script, framework, test_client, "test"],
+                                      capture_output=True, text=True, timeout=15)
+              print(f"::notice title=Now Playing adapter probe::Test exit status {result.returncode}; this is not a playback test.")
+              if result.returncode:
+                  print("::warning::The adapter probe did not pass on this runner; system Now Playing availability may differ on the user's Mac.")
+          except (OSError, subprocess.TimeoutExpired) as error:
+              print(f"::warning::Now Playing adapter probe could not complete: {error}")
+          PYTHON
           "$BINARY" > "$RUNNER_TEMP/island-launch.log" 2>&1 &
           pid=$!
           sleep 20

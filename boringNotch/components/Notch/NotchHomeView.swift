@@ -610,6 +610,7 @@ private struct IslandHitShape: Shape {
     let width: CGFloat
     let height: CGFloat
     let top: CGFloat
+    let cornerRadius: CGFloat
     let visible: Bool
 
     func path(in rect: CGRect) -> Path {
@@ -619,7 +620,7 @@ private struct IslandHitShape: Shape {
         if visible {
             let island = CGRect(x: rect.midX - width / 2, y: rect.minY + top,
                                 width: width, height: height)
-            path.addRoundedRect(in: island, cornerSize: CGSize(width: height / 2, height: height / 2))
+            path.addRoundedRect(in: island, cornerSize: CGSize(width: cornerRadius, height: cornerRadius))
         }
         return path
     }
@@ -683,7 +684,7 @@ struct DynamicIslandSurface: View {
                 .allowsHitTesting(isVisible)
         }
         .frame(width: max(380, islandWidth), height: topInset + islandHeight, alignment: .top)
-        .contentShape(IslandHitShape(width: islandWidth, height: islandHeight, top: topInset, visible: isVisible))
+        .contentShape(IslandHitShape(width: islandWidth, height: islandHeight, top: topInset, cornerRadius: cornerRadius, visible: isVisible))
         .animation(spring, value: vm.notchState)
         .animation(spring, value: mode)
         .animation(isVisible ? spring : .easeIn(duration: 0.28), value: isVisible)
@@ -718,6 +719,12 @@ struct DynamicIslandSurface: View {
             .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .stroke(.white.opacity(expanded ? 0.10 : 0.07), lineWidth: 0.5))
             .shadow(color: .black.opacity(expanded ? 0.55 : 0.28), radius: expanded ? 20 : 9, y: expanded ? 12 : 6)
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onTapGesture {
+                if !expanded {
+                    withAnimation(spring) { vm.open() }
+                }
+            }
     }
 
     @ViewBuilder
@@ -797,7 +804,7 @@ struct DynamicIslandHomeView: View {
     private enum Page { case music, home }
     private var hasMedia: Bool {
         // A paused track remains controllable after the compact activity goes idle.
-        music.bundleIdentifier != nil && !music.songTitle.isEmpty && music.songTitle != "I'm Handsome"
+        music.isPlaying || (!music.songTitle.isEmpty && music.songTitle != "I'm Handsome")
     }
     private let orange = Color(red: 1, green: 0.62, blue: 0.04)
     private var batteryPercent: Int {
@@ -816,8 +823,8 @@ struct DynamicIslandHomeView: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 18)
-            .padding(.bottom, 20)
-            footer.padding(.bottom, 8)
+            .padding(.bottom, 28)
+            footer.padding(.bottom, 4)
         }
         .frame(width: 396, height: 186)
         .foregroundStyle(.white)
@@ -837,14 +844,15 @@ struct DynamicIslandHomeView: View {
     }
 
     private var mediaPage: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 7) {
             HStack(spacing: 14) {
                 Button { music.openMusicApp() } label: {
                     Image(nsImage: music.albumArt).resizable().aspectRatio(contentMode: .fill)
                         .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 14))
                 }.buttonStyle(IslandPressStyle()).help("Open media app")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(music.songTitle).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    Text(music.songTitle.isEmpty || music.songTitle == "I'm Handsome" ? "Now Playing" : music.songTitle)
+                        .font(.system(size: 17, weight: .semibold)).lineLimit(1)
                     Text(music.artistName.isEmpty ? music.album : music.artistName)
                         .font(.system(size: 14)).foregroundStyle(.gray).lineLimit(1)
                 }
@@ -944,7 +952,9 @@ struct DynamicIslandHomeView: View {
     private var footer: some View {
         HStack {
             if Defaults[.boringShelf] {
-                Button { coordinator.currentView = .shelf } label: { Image(systemName: "tray") }
+                Button { coordinator.currentView = .shelf } label: {
+                    Image(systemName: "tray").frame(width: 24, height: 24).contentShape(Rectangle())
+                }
                     .help("Open Shelf")
             }
             Spacer()
@@ -953,12 +963,18 @@ struct DynamicIslandHomeView: View {
                 pageButton(.home, label: "Clock and timer")
             }
             Spacer()
-            Button { openClock() } label: { Image(systemName: "clock") }
+            Button { openClock() } label: {
+                Image(systemName: "clock").frame(width: 24, height: 24).contentShape(Rectangle())
+            }
                 .help("Open Clock to view or manage timers")
                 .accessibilityLabel("Open Clock")
-            Button { showClockSetup = true } label: { Image(systemName: "questionmark.circle") }
+            Button { showClockSetup = true } label: {
+                Image(systemName: "questionmark.circle").frame(width: 24, height: 24).contentShape(Rectangle())
+            }
                 .help("Clock timer setup")
-            Button { SettingsWindowController.shared.showWindow() } label: { Image(systemName: "gearshape") }
+            Button { SettingsWindowController.shared.showWindow() } label: {
+                Image(systemName: "gearshape").frame(width: 24, height: 24).contentShape(Rectangle())
+            }
                 .help("Settings")
         }
         .font(.system(size: 10)).foregroundStyle(.gray)
