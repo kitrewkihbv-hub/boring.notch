@@ -171,8 +171,13 @@ jobs:
           fi
 
   original-release-inspection:
+    needs: build
     runs-on: macos-26
     steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Boring-Notch-Dynamic-Island
+          path: ${{ runner.temp }}/island-artifact
       - name: Inspect original version 2.7.3 release
         run: |
           set -euo pipefail
@@ -192,4 +197,34 @@ jobs:
             echo "::notice title=Original release signature::Original release passed signature verification."
           else
             echo "::warning title=Original release signature::Original release did not pass strict signature verification."
+          fi
+          ORIGINAL_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")
+          echo "::notice title=Original release bundle ID::$ORIGINAL_ID"
+          ditto -x -k "$RUNNER_TEMP/island-artifact/Boring-Notch-Dynamic-Island.zip" "$RUNNER_TEMP/island-test"
+          TEST_APP="$RUNNER_TEMP/island-test/Boring Notch.app"
+          TEST_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$TEST_APP/Contents/Info.plist")
+          echo "::notice title=Modified app bundle ID::$TEST_ID"
+          signing=$(codesign -dv --verbose=4 "$TEST_APP" 2>&1 | grep -E '^(Signature|TeamIdentifier|Authority)=' | tr '\n' ' ')
+          echo "::notice title=Modified app signing::$signing"
+          # Start the signed original first to create its normal sandbox state,
+          # then start the ad-hoc build under the same macOS account.
+          "$BINARY" > "$RUNNER_TEMP/release-start.log" 2>&1 &
+          original_pid=$!
+          sleep 15
+          if ! kill -0 "$original_pid" 2>/dev/null; then
+            echo "::warning title=Upgrade simulation::Original release did not remain running; upgrade comparison is inconclusive."
+            exit 0
+          fi
+          kill -KILL "$original_pid" 2>/dev/null || true
+          sleep 2
+          "$TEST_APP/Contents/MacOS/Boring Notch" > "$RUNNER_TEMP/upgrade-start.log" 2>&1 &
+          test_pid=$!
+          sleep 20
+          if kill -0 "$test_pid" 2>/dev/null; then
+            echo "::notice title=Upgrade simulation::Modified app stayed running after the signed original had run under the same account."
+            kill -KILL "$test_pid" 2>/dev/null || true
+          else
+            wait "$test_pid"; status=$?
+            echo "::warning title=Upgrade simulation::Modified app exited after the signed original ran (status $status)."
+            cat "$RUNNER_TEMP/upgrade-start.log"
           fi
