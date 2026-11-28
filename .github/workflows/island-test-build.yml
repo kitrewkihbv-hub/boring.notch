@@ -1,0 +1,35 @@
+name: Dynamic Island test build
+
+on:
+  push:
+    branches:
+      - 'arena/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build test app
+        run: |
+          set -euo pipefail
+          xcodebuild -project boringNotch.xcodeproj -scheme boringNotch \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+      - name: Package app
+        run: |
+          set -euo pipefail
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$RUNNER_TEMP/derived/Build/Products/Release/Boring Notch.app" \
+            "$RUNNER_TEMP/Boring-Notch-Dynamic-Island.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Boring-Notch-Dynamic-Island
+          path: ${{ runner.temp }}/Boring-Notch-Dynamic-Island.zip
+          if-no-files-found: error

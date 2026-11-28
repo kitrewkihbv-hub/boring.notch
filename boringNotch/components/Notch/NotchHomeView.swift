@@ -576,3 +576,220 @@ struct CustomSlider: View {
         }
     }
 }
+
+// MARK: - Dynamic Island home
+
+struct DynamicIslandHomeView: View {
+    @EnvironmentObject private var vm: BoringViewModel
+    @ObservedObject private var music = MusicManager.shared
+    @ObservedObject private var battery = BatteryStatusViewModel.shared
+    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    @State private var page: Page = .music
+    @State private var seekValue: Double = 0
+    @State private var dragging = false
+    @State private var lastDragged = Date.distantPast
+    @State private var showClockSetup = false
+
+    private enum Page { case music, home }
+    private var hasMedia: Bool {
+        // A paused track remains controllable after the compact activity goes idle.
+        music.bundleIdentifier != nil && !music.songTitle.isEmpty && music.songTitle != "I'm Handsome"
+    }
+    private let orange = Color(red: 1, green: 0.62, blue: 0.04)
+    private var batteryPercent: Int {
+        guard battery.maxCapacity > 0 else { return 0 }
+        return Int(max(0, min(100, (battery.levelBattery / battery.maxCapacity * 100).rounded())))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            // A physical camera housing cannot display content. Leave that area clear.
+            let inset = max(0, vm.screenUUID.flatMap { NSScreen.screen(withUUID: $0) }?.safeAreaInsets.top ?? 0)
+            let top = inset > 0 ? inset : 8
+            let scale = max(0, min(1, min((geometry.size.height - top) / 186, geometry.size.width / 396)))
+            panel
+                .frame(width: 396, height: 186)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: 396 * scale, height: 186 * scale, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .padding(.top, top)
+        }
+        .onAppear { page = hasMedia ? .music : .home }
+        .onChange(of: hasMedia) { _, available in
+            if !available { page = .home }
+            else { page = .music }
+        }
+    }
+
+    private var panel: some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 46, style: .continuous)
+                .fill(.black)
+                .overlay(RoundedRectangle(cornerRadius: 46, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 1))
+            Group {
+                if page == .music && hasMedia { mediaPage } else { homePage }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
+            .padding(.bottom, 20)
+            footer
+                .padding(.bottom, 8)
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+    }
+
+    private var mediaPage: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 14) {
+                Button { music.openMusicApp() } label: {
+                    Image(nsImage: music.albumArt).resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(.plain).help("Open media app")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(music.songTitle).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    Text(music.artistName.isEmpty ? music.album : music.artistName)
+                        .font(.system(size: 14)).foregroundStyle(.gray).lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                AudioSpectrumView(isPlaying: $music.isPlaying)
+                    .frame(width: 25, height: 16)
+                    .foregroundStyle(Color(nsColor: music.avgColor))
+            }
+            TimelineView(.animation(minimumInterval: 0.25)) { context in
+                let position = dragging ? seekValue : music.estimatedPlaybackPosition(at: context.date)
+                VStack(spacing: 4) {
+                    CustomSlider(value: $seekValue, range: 0...max(0, music.songDuration), color: .white,
+                                 dragging: $dragging, lastDragged: $lastDragged,
+                                 onValueChange: { music.seek(to: $0) })
+                        .frame(height: 8)
+                        .disabled(music.songDuration <= 0)
+                    HStack {
+                        Text(formatTime(position))
+                        Spacer()
+                        Text("-" + formatTime(max(0, music.songDuration - position)))
+                    }.font(.system(size: 11, weight: .medium)).foregroundStyle(.gray)
+                }
+                .onChange(of: context.date) { _, date in
+                    if !dragging && date.timeIntervalSince(lastDragged) > 1 {
+                        seekValue = music.estimatedPlaybackPosition(at: date)
+                    }
+                }
+            }
+            HStack(spacing: 58) {
+                mediaButton("backward.fill", label: "Previous", size: 21) { music.previousTrack() }
+                mediaButton(music.isPlaying ? "pause.fill" : "play.fill", label: music.isPlaying ? "Pause" : "Play", size: 27) { music.togglePlay() }
+                mediaButton("forward.fill", label: "Next", size: 21) { music.nextTrack() }
+            }
+            .frame(maxWidth: .infinity)
+        }.frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var homePage: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(context.date, format: .dateTime.hour().minute())
+                        .font(.system(size: 34, weight: .bold)).monospacedDigit()
+                        .minimumScaleFactor(0.75).lineLimit(1)
+                    Text(context.date, format: .dateTime.weekday(.wide).month(.abbreviated).day())
+                        .font(.system(size: 14)).foregroundStyle(.gray).lineLimit(1)
+                }
+                Spacer()
+                if battery.maxCapacity > 0 {
+                    HStack(spacing: 7) {
+                        Text("\(batteryPercent)%")
+                        Image(systemName: battery.isCharging ? "battery.100.bolt" : "battery.100")
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.white.opacity(0.1), in: Capsule())
+                    .accessibilityLabel("Battery \(batteryPercent) percent\(battery.isCharging ? ", charging" : "")")
+                }
+            }
+            Spacer(minLength: 7)
+            Text("START CLOCK TIMER").font(.system(size: 10, weight: .semibold)).tracking(1.2).foregroundStyle(.gray)
+            HStack(spacing: 10) {
+                ForEach([1, 5, 10, 30], id: \.self) { minutes in
+                    Button { startClockTimer(minutes: minutes) } label: {
+                        (Text("\(minutes)").font(.system(size: 17, weight: .semibold)) + Text(" min").font(.system(size: 12, weight: .semibold)))
+                            .frame(maxWidth: .infinity).frame(height: 44)
+                            .background(orange.opacity(0.17), in: Capsule())
+                    }.buttonStyle(.plain).foregroundStyle(orange)
+                    .accessibilityLabel("Start \(minutes) minute Clock timer")
+                }
+            }.padding(.top, 7)
+        }.frame(maxHeight: .infinity, alignment: .top)
+        }
+        .alert("Set up Clock timers", isPresented: $showClockSetup) {
+            Button("Open Shortcuts") { NSWorkspace.shared.open(URL(string: "shortcuts://")!) }
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("Create a shortcut named Island Timer that receives text input and uses it as minutes in Clock's Start Timer action. Then try again. You can manage the timer in Clock.")
+        }
+    }
+
+    private func startClockTimer(minutes: Int) {
+        var components = URLComponents()
+        components.scheme = "shortcuts"
+        components.host = "run-shortcut"
+        components.queryItems = [
+            URLQueryItem(name: "name", value: "Island Timer"),
+            URLQueryItem(name: "input", value: "text"),
+            URLQueryItem(name: "text", value: String(minutes))
+        ]
+        guard let url = components.url, NSWorkspace.shared.open(url) else {
+            showClockSetup = true
+            return
+        }
+    }
+
+    private func openClock() {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.clock") {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
+    private var footer: some View {
+        HStack {
+            if Defaults[.boringShelf] {
+                Button { coordinator.currentView = .shelf } label: { Image(systemName: "tray") }
+                    .help("Open Shelf")
+            }
+            Spacer()
+            if hasMedia {
+                pageButton(.music, label: "Now playing")
+                pageButton(.home, label: "Clock and timer")
+            }
+            Spacer()
+            Button { openClock() } label: { Image(systemName: "clock") }
+                .help("Open Clock to view or manage timers")
+                .accessibilityLabel("Open Clock")
+            Button { showClockSetup = true } label: { Image(systemName: "questionmark.circle") }
+                .help("Clock timer setup")
+            Button { SettingsWindowController.shared.showWindow() } label: { Image(systemName: "gearshape") }
+                .help("Settings")
+        }
+        .font(.system(size: 10)).foregroundStyle(.gray)
+        .buttonStyle(.plain).padding(.horizontal, 27)
+    }
+
+    private func pageButton(_ target: Page, label: String) -> some View {
+        Button { withAnimation(.easeInOut(duration: 0.18)) { page = target } } label: {
+            Circle().fill(page == target ? .white : .gray.opacity(0.6)).frame(width: 6, height: 6)
+                .frame(width: 14, height: 14).contentShape(Rectangle())
+        }.accessibilityLabel(label)
+    }
+
+    private func mediaButton(_ icon: String, label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: size, weight: .semibold)).frame(width: 32, height: 32) }
+            .buttonStyle(.plain).accessibilityLabel(label).help(label)
+    }
+
+    private func formatTime(_ seconds: TimeInterval) -> String {
+        let value = seconds.isFinite ? max(0, Int(seconds)) : 0
+        if value >= 3600 { return String(format: "%d:%02d:%02d", value / 3600, (value / 60) % 60, value % 60) }
+        return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}

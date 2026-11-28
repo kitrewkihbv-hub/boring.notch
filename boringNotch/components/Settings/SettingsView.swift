@@ -1175,6 +1175,12 @@ struct Appearance: View {
     var body: some View {
         Form {
             Section {
+                Defaults.Toggle(key: .dynamicIslandStyle) {
+                    Text("iPhone-style Dynamic Island home")
+                }
+                Text("Use the classic home for calendar, camera, lyrics, and custom media controls.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Toggle("Always show tabs", isOn: $coordinator.alwaysShowTabs)
                 Defaults.Toggle(key: .settingsIconInNotch) {
                     Text("Show settings icon in notch")

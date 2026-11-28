@@ -42,6 +42,14 @@ Say hello to **Boring Notch**, the coolest way to make your MacBook’s notch th
 - [Buy us a coffee!](#buy-us-a-coffee)
 - [Acknowledgments](#-acknowledgments)-->
 
+## iPhone-style Dynamic Island
+
+The Dynamic Island home combines the app's selected media controller with a clock, battery status, and quick 1, 5, 10, and 30 minute timers. Use the dots to switch pages, the tray icon to open the Shelf, and the gear for Settings. On displays with a physical notch, the expanded card sits below the camera housing. The existing compact media activity and system HUDs remain available.
+
+The quick-timer buttons run a macOS Shortcut named **Island Timer** and pass the selected number of minutes as text. In Shortcuts, create that shortcut, accept text input, and connect **Shortcut Input** to the duration (in minutes) of Clock's **Start Timer** action. Use the clock icon in the island to view, pause, resume, or cancel timers in Clock. macOS does not expose timer state through this shortcut, so the island does not display a supposedly synced countdown or detect changes made in Clock. Shortcuts may ask for permission when first run; launching the shortcut does not guarantee it succeeded. The home uses the media source selected under **Settings → Media**; it does not add the Übersicht widget's MacTube bridge or browser AppleScript polling.
+
+Turn off **Settings → Appearance → iPhone-style Dynamic Island home** to restore the classic home with its calendar, camera, lyrics, and configurable media controls. Shelf and system notifications work in either style.
+
 ## Installation
 
 **System Requirements:**

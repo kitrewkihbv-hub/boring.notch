@@ -35,6 +35,7 @@ struct ContentView: View {
 
     @Default(.useMusicVisualizer) var useMusicVisualizer
 
+    @Default(.dynamicIslandStyle) var dynamicIslandStyle
     @Default(.showNotHumanFace) var showNotHumanFace
 
     // Shared interactive spring for movement/resizing to avoid conflicting animations
@@ -90,32 +91,13 @@ struct ContentView: View {
         
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
-                let mainLayout = NotchLayout()
-                    .frame(alignment: .top)
-                    .padding(
-                        .horizontal,
-                        vm.notchState == .open
-                        ? Defaults[.cornerRadiusScaling]
-                        ? (cornerRadiusInsets.opened.top) : (cornerRadiusInsets.opened.bottom)
-                        : cornerRadiusInsets.closed.bottom
-                    )
-                    .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
-                    .background(.black)
-                    .clipShape(currentNotchShape)
-                    .overlay(alignment: .top) {
-                        Rectangle()
-                            .fill(.black)
-                            .frame(height: 1)
-                            .padding(.horizontal, topCornerRadius)
+                let mainLayout = Group {
+                    if dynamicIslandStyle && vm.notchState == .open && coordinator.currentView == .home && !coordinator.helloAnimationRunning {
+                        DynamicIslandHomeView()
+                    } else {
+                        classicNotchLayout
                     }
-                    .shadow(
-                        color: ((vm.notchState == .open || isHovering) && Defaults[.enableShadow])
-                            ? .black.opacity(0.7) : .clear, radius: Defaults[.cornerRadiusScaling] ? 6 : 4
-                    )
-                    .padding(
-                        .bottom,
-                        vm.effectiveClosedNotchHeight == 0 ? 10 : 0
-                    )
+                }
                 
                 mainLayout
                     .frame(height: vm.notchState == .open ? vm.notchSize.height : nil)
@@ -183,6 +165,12 @@ struct ContentView: View {
                     }
                     .sensoryFeedback(.alignment, trigger: haptics)
                     .contextMenu {
+                        if Defaults[.boringShelf] {
+                            Button(coordinator.currentView == .home ? "Open Shelf" : "Open Home") {
+                                coordinator.currentView = coordinator.currentView == .home ? .shelf : .home
+                                doOpen()
+                            }
+                        }
                         Button("Settings") {
                             DispatchQueue.main.async {
                                 SettingsWindowController.shared.showWindow()
@@ -240,6 +228,39 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    private var classicNotchLayout: some View {
+        NotchLayout()
+                    .frame(alignment: .top)
+                    .padding(
+                        .horizontal,
+                        vm.notchState == .open
+                        ? Defaults[.cornerRadiusScaling]
+                        ? (cornerRadiusInsets.opened.top) : (cornerRadiusInsets.opened.bottom)
+                        : cornerRadiusInsets.closed.bottom
+                    )
+                    .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
+                    .background(.black)
+                    .conditionalModifier(dynamicIslandStyle && vm.notchState == .closed && (vm.screenUUID.flatMap { NSScreen.screen(withUUID: $0) }?.safeAreaInsets.top ?? 0) == 0) { view in
+                        view.clipShape(Capsule()).padding(.top, 8)
+                    }
+                    .conditionalModifier(!(dynamicIslandStyle && vm.notchState == .closed && (vm.screenUUID.flatMap { NSScreen.screen(withUUID: $0) }?.safeAreaInsets.top ?? 0) == 0)) { view in
+                        view.clipShape(currentNotchShape)
+                            .overlay(alignment: .top) {
+                                Rectangle().fill(.black).frame(height: 1)
+                                    .padding(.horizontal, topCornerRadius)
+                            }
+                    }
+                    .shadow(
+                        color: ((vm.notchState == .open || isHovering) && Defaults[.enableShadow])
+                            ? .black.opacity(0.7) : .clear, radius: Defaults[.cornerRadiusScaling] ? 6 : 4
+                    )
+                    .padding(
+                        .bottom,
+                        vm.effectiveClosedNotchHeight == 0 ? 10 : 0
+                    )
+
     }
 
     @ViewBuilder
@@ -541,7 +562,7 @@ struct ContentView: View {
             }
         } else {
             hoverTask = Task {
-                try? await Task.sleep(for: .milliseconds(100))
+                try? await Task.sleep(for: .milliseconds(dynamicIslandStyle ? 1000 : 100))
                 guard !Task.isCancelled else { return }
                 
                 await MainActor.run {
