@@ -1174,6 +1174,12 @@ struct DynamicIslandHomeView: View {
     @ObservedObject private var coordinator = BoringViewCoordinator.shared
     @ObservedObject private var timer = IslandTimer.shared
     @Default(.boringShelf) private var shelfEnabled
+    @Default(.musicControlSlots) private var islandSlots
+    @Default(.sliderColor) private var sliderColor
+    @Default(.showBatteryIndicator) private var showBatteryIndicator
+    @Default(.showBatteryPercentage) private var showBatteryPercentage
+    @Default(.showPowerStatusIcons) private var showPowerStatusIcons
+    @Default(.settingsIconInNotch) private var showSettingsIcon
     @State private var page: Page = .music
     @State private var seekValue: Double = 0
     @State private var dragging = false
@@ -1267,7 +1273,7 @@ struct DynamicIslandHomeView: View {
             TimelineView(.animation(minimumInterval: 0.25)) { context in
                 let position = dragging ? seekValue : music.estimatedPlaybackPosition(at: context.date)
                 VStack(spacing: 4) {
-                    CustomSlider(value: $seekValue, range: 0...max(0, music.songDuration), color: .white,
+                    CustomSlider(value: $seekValue, range: 0...max(0, music.songDuration), color: islandSliderColor,
                                  dragging: $dragging, lastDragged: $lastDragged,
                                  onValueChange: { music.seek(to: $0) })
                         .frame(height: 8)
@@ -1284,13 +1290,54 @@ struct DynamicIslandHomeView: View {
                     }
                 }
             }
-            HStack(spacing: 58) {
-                mediaButton("backward.fill", label: "Previous", size: 21) { music.previousTrack() }
-                mediaButton(music.isPlaying ? "pause.fill" : "play.fill", label: music.isPlaying ? "Pause" : "Play", size: 27) { music.togglePlay() }
-                mediaButton("forward.fill", label: "Next", size: 21) { music.nextTrack() }
+            HStack(spacing: 0) {
+                ForEach(0..<MusicControlButton.maxSlotCount, id: \.self) { index in
+                    let slot = index < islandSlots.count ? islandSlots[index] : .none
+                    islandControl(slot)
+                        .frame(maxWidth: .infinity)
+                }
             }
             .frame(maxWidth: .infinity)
         }.frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var islandSliderColor: Color {
+        switch sliderColor {
+        case .albumArt: return Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.8)
+        case .accent: return .effectiveAccent
+        default: return .white
+        }
+    }
+
+    @ViewBuilder
+    private func islandControl(_ slot: MusicControlButton) -> some View {
+        switch slot {
+        case .shuffle:
+            mediaButton("shuffle", label: "Shuffle", size: 17, color: music.isShuffled ? .red : .white) { music.toggleShuffle() }
+        case .previous:
+            mediaButton("backward.fill", label: "Previous", size: 21) { music.previousTrack() }
+        case .playPause:
+            mediaButton(music.isPlaying ? "pause.fill" : "play.fill", label: music.isPlaying ? "Pause" : "Play", size: 27) { music.togglePlay() }
+        case .next:
+            mediaButton("forward.fill", label: "Next", size: 21) { music.nextTrack() }
+        case .repeatMode:
+            mediaButton(music.repeatMode == .one ? "repeat.1" : "repeat", label: "Repeat", size: 17,
+                        color: music.repeatMode == .off ? .white : .red) { music.toggleRepeat() }
+        case .volume:
+            VolumeControlView().frame(minWidth: 76).help("Volume (supported apps only)")
+        case .favorite:
+            mediaButton(music.isFavoriteTrack ? "heart.fill" : "heart", label: "Favorite", size: 17,
+                        color: music.isFavoriteTrack ? .red : .white) { music.toggleFavoriteTrack() }
+                .disabled(!music.canFavoriteTrack).opacity(music.canFavoriteTrack ? 1 : 0.35)
+        case .goBackward:
+            mediaButton("gobackward.15", label: "Back 15 seconds", size: 17) { music.skip(seconds: -15) }
+                .disabled(music.songDuration <= 0).opacity(music.songDuration > 0 ? 1 : 0.35)
+        case .goForward:
+            mediaButton("goforward.15", label: "Forward 15 seconds", size: 17) { music.skip(seconds: 15) }
+                .disabled(music.songDuration <= 0).opacity(music.songDuration > 0 ? 1 : 0.35)
+        case .none:
+            Color.clear.frame(height: 32).accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder
@@ -1314,10 +1361,10 @@ struct DynamicIslandHomeView: View {
                         .font(.system(size: 14)).foregroundStyle(.gray).lineLimit(1)
                 }
                 Spacer()
-                if battery.maxCapacity > 0 {
+                if showBatteryIndicator && battery.maxCapacity > 0 {
                     HStack(spacing: 7) {
-                        Text("\(batteryPercent)%")
-                        Image(systemName: battery.isCharging ? "battery.100.bolt" : "battery.100")
+                        if showBatteryPercentage { Text("\(batteryPercent)%") }
+                        Image(systemName: battery.isCharging && showPowerStatusIcons ? "battery.100.bolt" : "battery.100")
                     }
                     .font(.system(size: 14, weight: .semibold))
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -1439,9 +1486,11 @@ struct DynamicIslandHomeView: View {
                 Button { openClock() } label: {
                     Image(systemName: "clock").frame(width: 24, height: 24).contentShape(Rectangle())
                 }.accessibilityLabel("Open Apple Clock").help("Open Apple Clock")
-                Button { SettingsWindowController.shared.showWindow() } label: {
-                    Image(systemName: "gearshape").frame(width: 24, height: 24).contentShape(Rectangle())
-                }.accessibilityLabel("Settings").help("Settings")
+                if showSettingsIcon {
+                    Button { SettingsWindowController.shared.showWindow() } label: {
+                        Image(systemName: "gearshape").frame(width: 24, height: 24).contentShape(Rectangle())
+                    }.accessibilityLabel("Settings").help("Settings")
+                }
             }
         }
         .font(.system(size: 10)).foregroundStyle(.gray)
@@ -1462,8 +1511,8 @@ struct DynamicIslandHomeView: View {
         }.accessibilityLabel(label).help(label)
     }
 
-    private func mediaButton(_ icon: String, label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: size, weight: .semibold)).frame(width: 32, height: 32) }
+    private func mediaButton(_ icon: String, label: String, size: CGFloat, color: Color = .white, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: size, weight: .semibold)).foregroundStyle(color).frame(width: 32, height: 32) }
             .buttonStyle(IslandPressStyle()).accessibilityLabel(label).help(label)
     }
 

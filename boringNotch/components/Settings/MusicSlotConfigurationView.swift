@@ -21,6 +21,16 @@ struct MusicSlotConfigurationView: View {
             // Slot configuration (fixed 5)
             slotConfigurationSection
 
+            // A keyboard- and click-friendly alternative to drag and drop.
+            ForEach(0..<fixedSlotCount, id: \.self) { index in
+                Picker("Slot \(index + 1)", selection: slotBinding(for: index)) {
+                    Text("Empty").tag(MusicControlButton.none)
+                    ForEach(MusicControlButton.pickerOptions) { control in
+                        Text(control.label).tag(control)
+                    }
+                }
+            }
+
             // Reset button
             HStack {
                 Spacer()
@@ -142,7 +152,7 @@ struct MusicSlotConfigurationView: View {
                                     return NSItemProvider(object: NSString(string: "control:\(control.rawValue)"))
                                 }
                                 .onTapGesture {
-                                    if let idx = musicControlSlots.firstIndex(of: .none) {
+                                    if let idx = musicControlSlots.prefix(fixedSlotCount).firstIndex(of: .none) {
                                         updateSlot(control, at: idx)
                                     } else {
                                         withAnimation { updateSlot(control, at: 0) }
@@ -350,6 +360,12 @@ struct MusicSlotConfigurationView: View {
         var slots = musicControlSlots
         if index >= slots.count {
             slots.append(contentsOf: Array(repeating: .none, count: index - slots.count + 1))
+        }
+        // A control can only occupy one slot, whether picked, tapped, or dragged.
+        if value != .none {
+            for existing in slots.indices where existing != index && slots[existing] == value {
+                slots[existing] = .none
+            }
         }
         slots[index] = value
         musicControlSlots = slots

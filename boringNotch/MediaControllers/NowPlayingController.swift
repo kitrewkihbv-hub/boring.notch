@@ -148,18 +148,37 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     }
     
     func toggleShuffle() async {
-        // MRMediaRemoteSendCommandFunction(6, nil)
-        MRMediaRemoteSetShuffleModeFunction(playbackState.isShuffled ? 1 : 3)
-        playbackState.isShuffled.toggle()
+        // The adapter runs inside macOS's entitled system process. Calling the
+        // private setter directly from this app can silently fail on newer macOS.
+        await sendAdapterMode("shuffle", value: playbackState.isShuffled ? 1 : 3)
     }
-    
+
     func toggleRepeat() async {
-        // MRMediaRemoteSendCommandFunction(7, nil)
-        let newRepeatMode = (playbackState.repeatMode == .off) ? 3 : (playbackState.repeatMode.rawValue - 1)
-        playbackState.repeatMode = RepeatMode(rawValue: newRepeatMode) ?? .off
-        MRMediaRemoteSetRepeatModeFunction(newRepeatMode)
+        let newMode = playbackState.repeatMode == .off ? 3 : playbackState.repeatMode.rawValue - 1
+        await sendAdapterMode("repeat", value: newMode)
     }
-    
+
+    private func sendAdapterMode(_ command: String, value: Int) async {
+        guard let script = Bundle.main.url(forResource: "mediaremote-adapter", withExtension: "pl"),
+              let framework = Bundle.main.privateFrameworksPath?.appending("/MediaRemoteAdapter.framework") else { return }
+        await Task.detached(priority: .userInitiated) {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+            task.arguments = [script.path, framework, command, String(value)]
+            task.standardOutput = FileHandle.nullDevice
+            task.standardError = FileHandle.nullDevice
+            do {
+                try task.run()
+                task.waitUntilExit()
+                if task.terminationStatus != 0 { NSLog("Now Playing %@ command failed (%d)", command, task.terminationStatus) }
+            } catch {
+                NSLog("Could not send Now Playing %@ command: %@", command, error.localizedDescription)
+            }
+        }.value
+        // The next adapter update supplies the real state; don't pretend that a
+        // player accepted a command it may not support.
+    }
+
     func setVolume(_ level: Double) async {
         // MediaRemote framework doesn't provide direct volume control for the active audio session
         // As a workaround, try to control the currently active music app directly

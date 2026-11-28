@@ -338,7 +338,8 @@ struct GeneralSettings: View {
             Defaults.Toggle(key: .enableHaptics) {
                     Text("Enable haptic feedback")
             }
-            Toggle("Remember last tab", isOn: $coordinator.openLastTabByDefault)
+            Toggle("Remember last tab (classic home)", isOn: $coordinator.openLastTabByDefault)
+                .disabled(dynamicIslandStyle)
             if openNotchOnHover && !dynamicIslandStyle {
                 Slider(value: $minimumHoverDuration, in: 0...1, step: 0.1) {
                     HStack {
@@ -702,6 +703,7 @@ struct Media: View {
     @Default(.sneakPeekStyles) var sneakPeekStyles
 
     @Default(.enableLyrics) var enableLyrics
+    @Default(.dynamicIslandStyle) private var dynamicIslandStyle
 
     var body: some View {
         Form {
@@ -785,14 +787,15 @@ struct Media: View {
                 MusicSlotConfigurationView()
                 Defaults.Toggle(key: .enableLyrics) {
                     HStack {
-                        Text("Show lyrics below artist name")
+                        Text("Show lyrics below artist name (classic home)")
                         customBadge(text: "Beta")
                     }
                 }
+                .disabled(dynamicIslandStyle)
             } header: {
                 Text("Media controls")
             }  footer: {
-                Text("Customize which controls appear in the music player. Volume expands when active.")
+                Text("Choose up to five controls for both player layouts. Shuffle, repeat, volume, favorite and seeking depend on the selected media app and its supported commands. Volume and favorite are available only for supported apps. Lyrics are available in classic home.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -812,6 +815,7 @@ struct Media: View {
 }
 
 struct CalendarSettings: View {
+    @Default(.dynamicIslandStyle) private var dynamicIslandStyle
     @ObservedObject private var calendarManager = CalendarManager.shared
     @Default(.showCalendar) var showCalendar: Bool
     @Default(.hideCompletedReminders) var hideCompletedReminders
@@ -820,6 +824,10 @@ struct CalendarSettings: View {
 
     var body: some View {
         Form {
+            if dynamicIslandStyle {
+                Text("Calendar content is shown in the classic home, not the Dynamic Island home.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Defaults.Toggle(key: .showCalendar) {
                 Text("Show calendar")
             }
@@ -1262,6 +1270,7 @@ struct Shelf: View {
 //}
 
 struct Appearance: View {
+    @Default(.dynamicIslandStyle) private var dynamicIslandStyle
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @Default(.mirrorShape) var mirrorShape
     @Default(.sliderColor) var sliderColor
@@ -1282,10 +1291,11 @@ struct Appearance: View {
                 Defaults.Toggle(key: .dynamicIslandStyle) {
                     Text("iPhone-style Dynamic Island home")
                 }
-                Text("Use the classic home for calendar, camera, lyrics, and custom media controls.")
+                Text("Both layouts support custom media controls. Calendar, camera and lyrics use the classic home.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Toggle("Always show tabs", isOn: $coordinator.alwaysShowTabs)
+                Toggle("Always show tabs (classic home)", isOn: $coordinator.alwaysShowTabs)
+                    .disabled(dynamicIslandStyle)
                 Defaults.Toggle(key: .settingsIconInNotch) {
                     Text("Show settings icon in notch")
                 }
@@ -1296,13 +1306,16 @@ struct Appearance: View {
 
             Section {
                 Defaults.Toggle(key: .coloredSpectrogram) {
-                    Text("Colored spectrogram")
+                    Text("Colored spectrogram (classic home)")
                 }
+                .disabled(dynamicIslandStyle)
                 Defaults
-                    .Toggle("Player tinting", key: .playerColorTinting)
+                    .Toggle("Player tinting (classic home)", key: .playerColorTinting)
+                    .disabled(dynamicIslandStyle)
                 Defaults.Toggle(key: .lightingEffect) {
-                    Text("Enable blur effect behind album art")
+                    Text("Enable blur effect behind album art (classic home)")
                 }
+                .disabled(dynamicIslandStyle)
                 Picker("Slider color", selection: $sliderColor) {
                     ForEach(SliderColorEnum.allCases, id: \.self) { option in
                         Text(option.rawValue)
@@ -1343,7 +1356,7 @@ struct Appearance: View {
                 }
             } header: {
                 HStack {
-                    Text("Custom music live activity animation")
+                    Text("Custom music live activity animation (classic)")
                     customBadge(text: "Coming soon")
                 }
             }
@@ -1478,7 +1491,7 @@ struct Appearance: View {
                 }
             } header: {
                 HStack(spacing: 0) {
-                    Text("Custom vizualizers (Lottie)")
+                    Text("Custom visualizers (Lottie, classic)")
                     if !Defaults[.customVisualizers].isEmpty {
                         Text(" – \(Defaults[.customVisualizers].count)")
                             .foregroundStyle(.secondary)
@@ -1488,15 +1501,16 @@ struct Appearance: View {
 
             Section {
                 Defaults.Toggle(key: .showMirror) {
-                    Text("Enable boring mirror")
+                    Text("Enable boring mirror (classic home)")
                 }
-                    .disabled(!checkVideoInput())
-                Picker("Mirror shape", selection: $mirrorShape) {
+                    .disabled(dynamicIslandStyle || !checkVideoInput())
+                Picker("Mirror shape (classic home)", selection: $mirrorShape) {
                     Text("Circle")
                         .tag(MirrorShapeEnum.circle)
                     Text("Square")
                         .tag(MirrorShapeEnum.rectangle)
                 }
+                .disabled(dynamicIslandStyle)
                 Defaults.Toggle(key: .showNotHumanFace) {
                     Text("Show cool face animation while inactive")
                 }
