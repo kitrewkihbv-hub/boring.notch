@@ -579,6 +579,210 @@ struct CustomSlider: View {
 
 // MARK: - Dynamic Island home
 
+// The same black surface is retained across compact and expanded states, so
+// its size and corner radius can interpolate rather than swapping rectangles.
+private struct IslandLayerEffect: ViewModifier {
+    let hidden: Bool
+    func body(content: Content) -> some View {
+        content.opacity(hidden ? 0 : 1)
+            .blur(radius: hidden ? 8 : 0)
+            .scaleEffect(hidden ? 0.86 : 1)
+    }
+}
+
+private let islandContentTransition = AnyTransition.modifier(
+    active: IslandLayerEffect(hidden: true), identity: IslandLayerEffect(hidden: false)
+)
+
+private struct IslandPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.90 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.65), value: configuration.isPressed)
+    }
+}
+
+/// The invisible hover target should be a narrow strip, not a large rectangle
+/// covering applications underneath the notch window.
+private struct IslandHitShape: Shape {
+    let width: CGFloat
+    let height: CGFloat
+    let top: CGFloat
+    let visible: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addRect(CGRect(x: rect.midX - min(380, rect.width) / 2,
+                            y: rect.minY, width: min(380, rect.width), height: 14))
+        if visible {
+            let island = CGRect(x: rect.midX - width / 2, y: rect.minY + top,
+                                width: width, height: height)
+            path.addRoundedRect(in: island, cornerSize: CGSize(width: height / 2, height: height / 2))
+        }
+        return path
+    }
+}
+
+struct DynamicIslandSurface: View {
+    @EnvironmentObject private var vm: BoringViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    @ObservedObject private var music = MusicManager.shared
+    @ObservedObject private var battery = BatteryStatusViewModel.shared
+    @Default(.showNotHumanFace) private var showFace
+    @Default(.showPowerStatusNotifications) private var showPowerNotifications
+    let isHovering: Bool
+
+    private enum CompactMode { case idle, music, battery, hud, download, face }
+
+    private var mode: CompactMode {
+        if coordinator.sneakPeek.show && coordinator.sneakPeek.type != .music && coordinator.sneakPeek.type != .battery {
+            return .hud
+        }
+        if coordinator.expandingView.show && coordinator.expandingView.type == .battery && showPowerNotifications {
+            return .battery
+        }
+        if coordinator.expandingView.show && coordinator.expandingView.type == .download { return .download }
+        if music.isPlaying && coordinator.musicLiveActivityEnabled && !vm.hideOnClosed { return .music }
+        if showFace && !vm.hideOnClosed { return .face }
+        return .idle
+    }
+
+    private var topInset: CGFloat {
+        let screen = vm.screenUUID.flatMap { NSScreen.screen(withUUID: $0) }
+        let notchInset = max(0, screen?.safeAreaInsets.top ?? 0)
+        return notchInset > 0 ? notchInset + 4 : 8
+    }
+
+    private var openScale: CGFloat { max(0.1, min(1, (openNotchSize.height - topInset) / 186)) }
+    private var expanded: Bool { vm.notchState == .open }
+    private var isVisible: Bool { expanded || isHovering || mode != .idle }
+    private var islandHeight: CGFloat { expanded ? 186 * openScale : 37 }
+    private var islandWidth: CGFloat {
+        if expanded { return 396 * openScale }
+        switch mode {
+        case .idle: return 126
+        case .music, .battery, .download: return 226
+        case .hud: return 250
+        case .face: return 160
+        }
+    }
+    private var cornerRadius: CGFloat { expanded ? 46 * openScale : 18.5 }
+    private var spring: Animation { reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.62, dampingFraction: 0.78) }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.clear.frame(width: 380, height: 14)
+            island
+                .padding(.top, topInset)
+                .opacity(isVisible ? 1 : 0)
+                .offset(y: isVisible || reduceMotion ? 0 : -(topInset + islandHeight + 24))
+                .scaleEffect(isVisible || reduceMotion ? 1 : 0.8, anchor: .top)
+                .allowsHitTesting(isVisible)
+        }
+        .frame(width: max(380, islandWidth), height: topInset + islandHeight, alignment: .top)
+        .contentShape(IslandHitShape(width: islandWidth, height: islandHeight, top: topInset, visible: isVisible))
+        .animation(spring, value: vm.notchState)
+        .animation(spring, value: mode)
+        .animation(isVisible ? spring : .easeIn(duration: 0.28), value: isVisible)
+        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
+            guard Defaults[.boringShelf], vm.notchState == .closed else { return false }
+            vm.dropEvent = true
+            ShelfStateViewModel.shared.load(providers)
+            return true
+        }
+    }
+
+    private var island: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(.black)
+            .frame(width: islandWidth, height: islandHeight)
+            .overlay {
+                ZStack {
+                    if expanded {
+                        DynamicIslandHomeView()
+                            .scaleEffect(openScale)
+                            .frame(width: 396 * openScale, height: 186 * openScale)
+                            .transition(islandContentTransition)
+                    } else {
+                        compactContent
+                            .id(mode)
+                            .transition(islandContentTransition)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(.white.opacity(expanded ? 0.10 : 0.07), lineWidth: 0.5))
+            .shadow(color: .black.opacity(expanded ? 0.55 : 0.28), radius: expanded ? 20 : 9, y: expanded ? 12 : 6)
+    }
+
+    @ViewBuilder
+    private var compactContent: some View {
+        switch mode {
+        case .music:
+            HStack {
+                Image(nsImage: music.albumArt).resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: 25, height: 25).clipShape(RoundedRectangle(cornerRadius: 7))
+                Spacer()
+                Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6)
+                    .frame(width: 25, height: 16)
+                    .mask { AudioSpectrumView(isPlaying: $music.isPlaying) }
+            }.padding(.leading, 6).padding(.trailing, 15)
+        case .battery:
+            HStack {
+                Image(systemName: battery.isCharging ? "battery.100.bolt" : "battery.100")
+                Spacer()
+                Text(battery.statusText.isEmpty ? "Power" : battery.statusText).lineLimit(1)
+                if battery.maxCapacity > 0 {
+                    Text("\(Int(max(0, min(100, battery.levelBattery / battery.maxCapacity * 100))))%")
+                }
+            }.foregroundStyle(battery.isPluggedIn ? .green : .white).padding(.horizontal, 15)
+        case .hud:
+            HStack(spacing: 10) {
+                Image(systemName: hudIcon).frame(width: 20)
+                if coordinator.sneakPeek.type == .mic {
+                    Text(coordinator.sneakPeek.value == 0 ? "Muted" : "Unmuted")
+                    Spacer()
+                } else {
+                    DraggableProgressBar(value: $coordinator.sneakPeek.value) { value in
+                        if coordinator.sneakPeek.type == .volume {
+                            VolumeManager.shared.setAbsolute(Float32(value))
+                        } else if coordinator.sneakPeek.type == .brightness {
+                            BrightnessManager.shared.setAbsolute(value: Float32(value))
+                        }
+                    }
+                    if Defaults[.showClosedNotchHUDPercentage] {
+                        Text("\(Int(coordinator.sneakPeek.value * 100))%")
+                            .font(.caption).foregroundStyle(.gray)
+                    }
+                }
+            }.padding(.horizontal, 15)
+        case .download:
+            HStack { Image(systemName: "arrow.down.circle.fill"); Spacer(); Text("Download") }
+                .padding(.horizontal, 15)
+        case .face:
+            MinimalFaceFeatures().frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 16)
+        case .idle:
+            Color.clear
+        }
+    }
+
+    private var hudIcon: String {
+        switch coordinator.sneakPeek.type {
+        case .volume:
+            return coordinator.sneakPeek.icon.isEmpty ? "speaker.wave.2.fill" : coordinator.sneakPeek.icon
+        case .brightness: return "sun.max.fill"
+        case .backlight: return "light.max"
+        case .mic: return coordinator.sneakPeek.value == 0 ? "mic.slash.fill" : "mic.fill"
+        default: return "circle.fill"
+        }
+    }
+}
+
 struct DynamicIslandHomeView: View {
     @EnvironmentObject private var vm: BoringViewModel
     @ObservedObject private var music = MusicManager.shared
@@ -602,41 +806,34 @@ struct DynamicIslandHomeView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            // A physical camera housing cannot display content. Leave that area clear.
-            let inset = max(0, vm.screenUUID.flatMap { NSScreen.screen(withUUID: $0) }?.safeAreaInsets.top ?? 0)
-            let top = inset > 0 ? inset : 8
-            let scale = max(0, min(1, min((geometry.size.height - top) / 186, geometry.size.width / 396)))
-            panel
-                .frame(width: 396, height: 186)
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: 396 * scale, height: 186 * scale, alignment: .topLeading)
-                .frame(maxWidth: .infinity, alignment: .top)
-                .padding(.top, top)
-        }
-        .onAppear { page = hasMedia ? .music : .home }
-        .onChange(of: hasMedia) { _, available in
-            if !available { page = .home }
-            else { page = .music }
-        }
-    }
-
-    private var panel: some View {
         ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 46, style: .continuous)
-                .fill(.black)
-                .overlay(RoundedRectangle(cornerRadius: 46, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 1))
             Group {
-                if page == .music && hasMedia { mediaPage } else { homePage }
+                if page == .music && hasMedia {
+                    mediaPage.transition(islandContentTransition)
+                } else {
+                    homePage.transition(islandContentTransition)
+                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 18)
             .padding(.bottom, 20)
-            footer
-                .padding(.bottom, 8)
+            footer.padding(.bottom, 8)
         }
+        .frame(width: 396, height: 186)
         .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+        .onAppear { page = hasMedia ? .music : .home }
+        .onChange(of: hasMedia) { _, available in
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+                if !available { page = .home }
+                else { page = .music }
+            }
+        }
+        .alert("Set up Clock timers", isPresented: $showClockSetup) {
+            Button("Open Shortcuts") { NSWorkspace.shared.open(URL(string: "shortcuts://")!) }
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("Create a shortcut named Island Timer that receives text input and uses it as minutes in Clock's Start Timer action. Then try again. You can manage the timer in Clock.")
+        }
     }
 
     private var mediaPage: some View {
@@ -645,16 +842,16 @@ struct DynamicIslandHomeView: View {
                 Button { music.openMusicApp() } label: {
                     Image(nsImage: music.albumArt).resizable().aspectRatio(contentMode: .fill)
                         .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 14))
-                }.buttonStyle(.plain).help("Open media app")
+                }.buttonStyle(IslandPressStyle()).help("Open media app")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(music.songTitle).font(.system(size: 17, weight: .semibold)).lineLimit(1)
                     Text(music.artistName.isEmpty ? music.album : music.artistName)
                         .font(.system(size: 14)).foregroundStyle(.gray).lineLimit(1)
                 }
                 Spacer(minLength: 2)
-                AudioSpectrumView(isPlaying: $music.isPlaying)
+                Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6)
                     .frame(width: 25, height: 16)
-                    .foregroundStyle(Color(nsColor: music.avgColor))
+                    .mask { AudioSpectrumView(isPlaying: $music.isPlaying) }
             }
             TimelineView(.animation(minimumInterval: 0.25)) { context in
                 let position = dragging ? seekValue : music.estimatedPlaybackPosition(at: context.date)
@@ -716,17 +913,11 @@ struct DynamicIslandHomeView: View {
                         (Text("\(minutes)").font(.system(size: 17, weight: .semibold)) + Text(" min").font(.system(size: 12, weight: .semibold)))
                             .frame(maxWidth: .infinity).frame(height: 44)
                             .background(orange.opacity(0.17), in: Capsule())
-                    }.buttonStyle(.plain).foregroundStyle(orange)
+                    }.buttonStyle(IslandPressStyle()).foregroundStyle(orange)
                     .accessibilityLabel("Start \(minutes) minute Clock timer")
                 }
             }.padding(.top, 7)
         }.frame(maxHeight: .infinity, alignment: .top)
-        }
-        .alert("Set up Clock timers", isPresented: $showClockSetup) {
-            Button("Open Shortcuts") { NSWorkspace.shared.open(URL(string: "shortcuts://")!) }
-            Button("OK", role: .cancel) { }
-        } message: {
-            Text("Create a shortcut named Island Timer that receives text input and uses it as minutes in Clock's Start Timer action. Then try again. You can manage the timer in Clock.")
         }
     }
 
@@ -771,11 +962,11 @@ struct DynamicIslandHomeView: View {
                 .help("Settings")
         }
         .font(.system(size: 10)).foregroundStyle(.gray)
-        .buttonStyle(.plain).padding(.horizontal, 27)
+        .buttonStyle(IslandPressStyle()).padding(.horizontal, 27)
     }
 
     private func pageButton(_ target: Page, label: String) -> some View {
-        Button { withAnimation(.easeInOut(duration: 0.18)) { page = target } } label: {
+        Button { withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) { page = target } } label: {
             Circle().fill(page == target ? .white : .gray.opacity(0.6)).frame(width: 6, height: 6)
                 .frame(width: 14, height: 14).contentShape(Rectangle())
         }.accessibilityLabel(label)
@@ -783,7 +974,7 @@ struct DynamicIslandHomeView: View {
 
     private func mediaButton(_ icon: String, label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: icon).font(.system(size: size, weight: .semibold)).frame(width: 32, height: 32) }
-            .buttonStyle(.plain).accessibilityLabel(label).help(label)
+            .buttonStyle(IslandPressStyle()).accessibilityLabel(label).help(label)
     }
 
     private func formatTime(_ seconds: TimeInterval) -> String {

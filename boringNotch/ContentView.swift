@@ -39,7 +39,11 @@ struct ContentView: View {
     @Default(.showNotHumanFace) var showNotHumanFace
 
     // Shared interactive spring for movement/resizing to avoid conflicting animations
-    private let animationSpring = Animation.interactiveSpring(response: 0.38, dampingFraction: 0.8, blendDuration: 0)
+    private var animationSpring: Animation {
+        dynamicIslandStyle
+            ? .interactiveSpring(response: 0.52, dampingFraction: 0.78, blendDuration: 0)
+            : .interactiveSpring(response: 0.38, dampingFraction: 0.8, blendDuration: 0)
+    }
 
     private let extendedHoverPadding: CGFloat = 30
     private let zeroHeightHoverPadding: CGFloat = 10
@@ -57,6 +61,11 @@ struct ContentView: View {
                 ? cornerRadiusInsets.opened.bottom
                 : cornerRadiusInsets.closed.bottom
         )
+    }
+
+    private var usesIslandSurface: Bool {
+        dynamicIslandStyle && !coordinator.helloAnimationRunning
+            && (vm.notchState == .closed || coordinator.currentView == .home)
     }
 
     private var computedChinWidth: CGFloat {
@@ -92,15 +101,15 @@ struct ContentView: View {
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
                 let mainLayout = Group {
-                    if dynamicIslandStyle && vm.notchState == .open && coordinator.currentView == .home && !coordinator.helloAnimationRunning {
-                        DynamicIslandHomeView()
+                    if usesIslandSurface {
+                        DynamicIslandSurface(isHovering: isHovering)
                     } else {
                         classicNotchLayout
                     }
                 }
                 
                 mainLayout
-                    .frame(height: vm.notchState == .open ? vm.notchSize.height : nil)
+                    .frame(height: vm.notchState == .open ? vm.notchSize.height : nil, alignment: .top)
                     .conditionalModifier(true) { view in
                         let openAnimation = Animation.spring(response: 0.42, dampingFraction: 0.8, blendDuration: 0)
                         let closeAnimation = Animation.spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)
@@ -109,7 +118,9 @@ struct ContentView: View {
                             .animation(vm.notchState == .open ? openAnimation : closeAnimation, value: vm.notchState)
                             .animation(.smooth, value: gestureProgress)
                     }
-                    .contentShape(Rectangle())
+                    .conditionalModifier(!usesIslandSurface) { view in
+                        view.contentShape(Rectangle())
+                    }
                     .onHover { hovering in
                         handleHover(hovering)
                     }
@@ -143,7 +154,7 @@ struct ContentView: View {
                         }
                     }
                     .onChange(of: vm.notchState) { _, newState in
-                        if newState == .closed && isHovering {
+                        if newState == .closed && isHovering && !dynamicIslandStyle {
                             withAnimation {
                                 isHovering = false
                             }
@@ -183,7 +194,7 @@ struct ContentView: View {
                         //                    }
                         //                    .keyboardShortcut("E", modifiers: .command)
                     }
-                if vm.chinHeight > 0 {
+                if vm.chinHeight > 0 && !usesIslandSurface {
                     Rectangle()
                         .fill(Color.black.opacity(0.01))
                         .frame(width: computedChinWidth, height: vm.chinHeight)
@@ -199,7 +210,7 @@ struct ContentView: View {
             anchor: .top
         )
         .animation(.smooth, value: gestureProgress)
-        .background(dragDetector)
+        .background(alignment: .top) { dragDetector }
         .preferredColorScheme(.dark)
         .environmentObject(vm)
         .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
@@ -509,9 +520,10 @@ struct ContentView: View {
 
     @ViewBuilder
     var dragDetector: some View {
-        if Defaults[.boringShelf] && vm.notchState == .closed {
+        if Defaults[.boringShelf] && vm.notchState == .closed && !usesIslandSurface {
             Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: dynamicIslandStyle ? 380 : .infinity,
+                       maxHeight: dynamicIslandStyle ? 14 : .infinity, alignment: .top)
                 .contentShape(Rectangle())
         .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
             vm.dropEvent = true
@@ -524,6 +536,7 @@ struct ContentView: View {
     }
 
     private func doOpen() {
+        guard vm.notchState == .closed else { return }
         withAnimation(animationSpring) {
             vm.open()
         }
