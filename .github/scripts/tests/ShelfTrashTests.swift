@@ -57,6 +57,30 @@ struct ShelfTrashTests {
         precondition(failures.count == 2)
         precondition(shelf.items.map(\.id) == [failed.id, missing.id, text.id], "Only confirmed successes should leave the Shelf")
         precondition(selection.selectedIDs == [failed.id, missing.id], "Failed files must remain selected")
-        print("Shelf trash checks passed: drag snapshot, partial failures, missing files and non-file items.")
+        let direct = URL(fileURLWithPath: "/tmp/island direct test file.txt")
+        precondition(ShelfActionService.droppedFileURL(from: direct) == direct)
+        precondition(ShelfActionService.droppedFileURL(from: Data(direct.absoluteString.utf8)) == direct)
+        precondition(ShelfActionService.droppedFileURL(from: direct.absoluteString) == direct)
+        precondition(ShelfActionService.droppedFileURL(from: "https://example.com/file") == nil)
+        precondition(ShelfActionService.droppedFileURL(from: Data("https://example.com/file".utf8)) == nil)
+        precondition(ShelfActionService.droppedFileURL(from: nil) == nil)
+
+        let matching = ShelfItem(.file(bookmark: Data(direct.path.utf8)))
+        let externalFailURL = URL(fileURLWithPath: "/tmp/island-external-failure")
+        let matchingFail = ShelfItem(.file(bookmark: Data(externalFailURL.path.utf8)))
+        shelf.items = [matching, matchingFail, text]
+        selection.clear()
+        selection.selectSingle(matching)
+        selection.toggle(matchingFail)
+        var directAttempts: [URL] = []
+        let directFailures = await ShelfActionService.trashExternal([direct, direct, externalFailURL, URL(string: "https://example.com")!]) { url in
+            directAttempts.append(url)
+            return url == direct ? (true, nil) : (false, "Denied")
+        }
+        precondition(directAttempts == [direct, externalFailURL], "Duplicates or links were processed")
+        precondition(directFailures.count == 2)
+        precondition(shelf.items.map(\.id) == [matchingFail.id, text.id], "Matching Shelf entries should only disappear after confirmed success")
+        precondition(selection.selectedIDs == [matchingFail.id])
+        print("Shelf trash checks passed: Shelf and direct drops, URL parsing, duplicates and partial failures.")
     }
 }
