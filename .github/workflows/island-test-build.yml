@@ -27,6 +27,10 @@ jobs:
         run: |
           swiftc boringNotch/helpers/IslandRingtoneImporter.swift .github/scripts/tests/IslandRingtoneImporterTests.swift -o "$RUNNER_TEMP/ringtone-tests"
           "$RUNNER_TEMP/ringtone-tests"
+      - name: Test media command routing
+        run: |
+          swiftc boringNotch/helpers/MediaRemoteCommandRunner.swift .github/scripts/tests/MediaRemoteCommandRunnerTests.swift -o "$RUNNER_TEMP/media-command-tests"
+          "$RUNNER_TEMP/media-command-tests"
       - name: Build test app
         run: |
           set -euo pipefail

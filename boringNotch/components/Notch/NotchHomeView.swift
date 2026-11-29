@@ -1432,7 +1432,7 @@ struct DynamicIslandHomeView: View {
     private func islandControl(_ slot: MusicControlButton) -> some View {
         switch slot {
         case .shuffle:
-            mediaButton("shuffle", label: "Shuffle", size: 17, color: music.isShuffled ? .red : .white) { music.toggleShuffle() }
+            mediaButton("shuffle", label: "Shuffle (if supported by the current media app)", size: 17, color: music.isShuffled ? .red : .white) { music.toggleShuffle() }
         case .previous:
             mediaButton("backward.fill", label: "Previous", size: 21) { music.previousTrack() }
         case .playPause:

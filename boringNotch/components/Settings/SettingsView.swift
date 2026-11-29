@@ -804,7 +804,7 @@ struct Media: View {
             } header: {
                 Text("Media controls")
             }  footer: {
-                Text("Choose up to five controls for both player layouts. Shuffle, repeat, volume, favorite and seeking depend on the selected media app and its supported commands. Volume and favorite are available only for supported apps.")
+                Text("Choose up to five controls for both player layouts. Shuffle, repeat, volume, favorite and seeking depend on the selected media app and its supported commands. Volume and favorite are available only for supported apps. Safari websites may not expose shuffle, next, or previous through macOS; use the website's controls when they do not.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

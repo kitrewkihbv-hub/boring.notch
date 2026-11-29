@@ -58,44 +58,18 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     private var lastMusicItem:
         (title: String, artist: String, album: String, duration: TimeInterval, artworkData: Data?)?
 
-    // MARK: - Media Remote Functions
-    private let mediaRemoteBundle: CFBundle
-    private let MRMediaRemoteSendCommandFunction: @convention(c) (Int, AnyObject?) -> Void
-    private let MRMediaRemoteSetElapsedTimeFunction: @convention(c) (Double) -> Void
-    private let MRMediaRemoteSetShuffleModeFunction: @convention(c) (Int) -> Void
-    private let MRMediaRemoteSetRepeatModeFunction: @convention(c) (Int) -> Void
-
+    // Metadata and commands both go through the system-hosted adapter. The
+    // app process itself may not be entitled to issue MediaRemote commands.
+    private let commandRunner: MediaRemoteCommandRunner
     private var process: Process?
     private var pipeHandler: JSONLinesPipeHandler?
     private var streamTask: Task<Void, Never>?
 
-    // MARK: - Initialization
     init?() {
-        guard
-            let bundle = CFBundleCreate(
-                kCFAllocatorDefault,
-                NSURL(fileURLWithPath: "/System/Library/PrivateFrameworks/MediaRemote.framework")),
-            let MRMediaRemoteSendCommandPointer = CFBundleGetFunctionPointerForName(
-                bundle, "MRMediaRemoteSendCommand" as CFString),
-            let MRMediaRemoteSetElapsedTimePointer = CFBundleGetFunctionPointerForName(
-                bundle, "MRMediaRemoteSetElapsedTime" as CFString),
-            let MRMediaRemoteSetShuffleModePointer = CFBundleGetFunctionPointerForName(
-                bundle, "MRMediaRemoteSetShuffleMode" as CFString),
-            let MRMediaRemoteSetRepeatModePointer = CFBundleGetFunctionPointerForName(
-                bundle, "MRMediaRemoteSetRepeatMode" as CFString)
-            
-        else { return nil }
-
-        mediaRemoteBundle = bundle
-        MRMediaRemoteSendCommandFunction = unsafeBitCast(
-            MRMediaRemoteSendCommandPointer, to: (@convention(c) (Int, AnyObject?) -> Void).self)
-        MRMediaRemoteSetElapsedTimeFunction = unsafeBitCast(
-            MRMediaRemoteSetElapsedTimePointer, to: (@convention(c) (Double) -> Void).self)
-        MRMediaRemoteSetShuffleModeFunction = unsafeBitCast(
-            MRMediaRemoteSetShuffleModePointer, to: (@convention(c) (Int) -> Void).self)
-        MRMediaRemoteSetRepeatModeFunction = unsafeBitCast(
-            MRMediaRemoteSetRepeatModePointer, to: (@convention(c) (Int) -> Void).self)
-
+        guard let script = Bundle.main.url(forResource: "mediaremote-adapter", withExtension: "pl"),
+              let frameworkPath = Bundle.main.privateFrameworksPath?.appending("/MediaRemoteAdapter.framework"),
+              FileManager.default.fileExists(atPath: frameworkPath) else { return nil }
+        commandRunner = MediaRemoteCommandRunner(script: script, framework: URL(fileURLWithPath: frameworkPath))
         Task { await setupNowPlayingObserver() }
     }
 
@@ -119,64 +93,27 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     }
 
     // MARK: - Protocol Implementation
-    func play() async {
-        MRMediaRemoteSendCommandFunction(0, nil)
+    private func send(_ command: MediaRemoteCommand) async {
+        if !(await commandRunner.send(command)) {
+            NSLog("Now Playing command could not be sent through the media adapter.")
+        }
     }
 
-    func pause() async {
-        MRMediaRemoteSendCommandFunction(1, nil)
-    }
+    func play() async { await send(.play) }
+    func pause() async { await send(.pause) }
+    func togglePlay() async { await send(.togglePlay) }
+    func nextTrack() async { await send(.next) }
+    func previousTrack() async { await send(.previous) }
+    func seek(to time: Double) async { await send(.seek(time)) }
+    func isActive() -> Bool { true }
 
-    func togglePlay() async {
-        MRMediaRemoteSendCommandFunction(2, nil)
-    }
-
-    func nextTrack() async {
-        MRMediaRemoteSendCommandFunction(4, nil)
-    }
-
-    func previousTrack() async {
-        MRMediaRemoteSendCommandFunction(5, nil)
-    }
-
-    func seek(to time: Double) async {
-        MRMediaRemoteSetElapsedTimeFunction(time)
-    }
-
-    func isActive() -> Bool {
-        return true
-    }
-    
     func toggleShuffle() async {
-        // The adapter runs inside macOS's entitled system process. Calling the
-        // private setter directly from this app can silently fail on newer macOS.
-        await sendAdapterMode("shuffle", value: playbackState.isShuffled ? 1 : 3)
+        await send(.shuffle(playbackState.isShuffled ? 1 : 3))
     }
 
     func toggleRepeat() async {
         let newMode = playbackState.repeatMode == .off ? 3 : playbackState.repeatMode.rawValue - 1
-        await sendAdapterMode("repeat", value: newMode)
-    }
-
-    private func sendAdapterMode(_ command: String, value: Int) async {
-        guard let script = Bundle.main.url(forResource: "mediaremote-adapter", withExtension: "pl"),
-              let framework = Bundle.main.privateFrameworksPath?.appending("/MediaRemoteAdapter.framework") else { return }
-        await Task.detached(priority: .userInitiated) {
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-            task.arguments = [script.path, framework, command, String(value)]
-            task.standardOutput = FileHandle.nullDevice
-            task.standardError = FileHandle.nullDevice
-            do {
-                try task.run()
-                task.waitUntilExit()
-                if task.terminationStatus != 0 { NSLog("Now Playing %@ command failed (%d)", command, task.terminationStatus) }
-            } catch {
-                NSLog("Could not send Now Playing %@ command: %@", command, error.localizedDescription)
-            }
-        }.value
-        // The next adapter update supplies the real state; don't pretend that a
-        // player accepted a command it may not support.
+        await send(.repeatMode(newMode))
     }
 
     func setVolume(_ level: Double) async {

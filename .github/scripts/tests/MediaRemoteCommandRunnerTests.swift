@@ -1,0 +1,48 @@
+import Foundation
+
+@main
+struct MediaRemoteCommandRunnerTests {
+    static func main() async throws {
+        func expect(_ command: MediaRemoteCommand, _ expected: [String]?) {
+            let result = command.arguments(script: "/script with spaces", framework: "/framework")
+            precondition(result == expected, "Unexpected arguments: \(String(describing: result))")
+        }
+        let prefix = ["/script with spaces", "/framework"]
+        expect(.play, prefix + ["send", "0"])
+        expect(.pause, prefix + ["send", "1"])
+        expect(.togglePlay, prefix + ["send", "2"])
+        expect(.next, prefix + ["send", "4"])
+        expect(.previous, prefix + ["send", "5"])
+        expect(.shuffle(3), prefix + ["shuffle", "3"])
+        expect(.repeatMode(1), prefix + ["repeat", "1"])
+        expect(.seek(12.5), prefix + ["seek", "12500000"])
+        expect(.seek(-1), nil)
+        expect(.seek(.nan), nil)
+        expect(.seek(.infinity), nil)
+        expect(.seek(Double.greatestFiniteMagnitude), nil)
+        expect(.shuffle(4), nil)
+
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("island media commands \(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let script = dir.appendingPathComponent("mock adapter.sh")
+        let output = dir.appendingPathComponent("command log")
+        try """
+        #!/bin/sh
+        printf '%s %s\\n' "$2" "$3" >> "$1"
+        if [ "$2" = send ] && [ "$3" = 1 ]; then exit 2; fi
+        """.write(to: script, atomically: true, encoding: .utf8)
+        let runner = MediaRemoteCommandRunner(executable: URL(fileURLWithPath: "/bin/sh"), script: script, framework: output)
+        let next = await runner.send(.next)
+        let prev = await runner.send(.previous)
+        let shuffle = await runner.send(.shuffle(3))
+        let seek = await runner.send(.seek(12.5))
+        let rejected = await runner.send(.pause)
+        let invalid = await runner.send(.seek(-1))
+        precondition(next && prev && shuffle && seek && !rejected && !invalid, "Incorrect command result")
+        let log = try String(contentsOf: output, encoding: .utf8)
+        precondition(log == "send 4\nsend 5\nshuffle 3\nseek 12500000\nsend 1\n", "Commands were not forwarded correctly: \(log)")
+        print("Media command mapping, execution, error, and seek unit checks passed.")
+    }
+}
