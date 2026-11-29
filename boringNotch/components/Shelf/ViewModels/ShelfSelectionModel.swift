@@ -68,6 +68,11 @@ final class ShelfSelectionModel: ObservableObject {
         lastAnchorID = nil
     }
 
+    func removeSelection(ids: Set<UUID>) {
+        selectedIDs.subtract(ids)
+        if let anchor = lastAnchorID, ids.contains(anchor) { lastAnchorID = nil }
+    }
+
     // Keep anchor sane if items array changed drastically (optional helper)
     func ensureValidAnchor(in allItems: [ShelfItem]) {
         if let anchor = lastAnchorID, !allItems.contains(where: { $0.id == anchor }) {
@@ -76,12 +81,20 @@ final class ShelfSelectionModel: ObservableObject {
     }
 
     @Published private(set) var isDragging: Bool = false
+    private(set) var draggedIDs: Set<UUID> = []
+    private(set) var droppedOnTrash = false
 
-    func beginDrag() {
+    func beginDrag(ids: Set<UUID>) {
+        draggedIDs = ids
+        droppedOnTrash = false
         isDragging = true
     }
 
+    func markTrashDrop() { droppedOnTrash = true }
+
     func endDrag() {
         isDragging = false
+        draggedIDs = []
+        droppedOnTrash = false
     }
 }

@@ -31,6 +31,13 @@ jobs:
         run: |
           swiftc boringNotch/helpers/MediaRemoteCommandRunner.swift .github/scripts/tests/MediaRemoteCommandRunnerTests.swift -o "$RUNNER_TEMP/media-command-tests"
           "$RUNNER_TEMP/media-command-tests"
+      - name: Test Shelf trash safety
+        run: |
+          swiftc boringNotch/extensions/URL+SecurityScoped.swift \
+            boringNotch/components/Shelf/ViewModels/ShelfSelectionModel.swift \
+            boringNotch/components/Shelf/Services/ShelfActionService.swift \
+            .github/scripts/tests/ShelfTrashTests.swift -o "$RUNNER_TEMP/shelf-trash-tests"
+          "$RUNNER_TEMP/shelf-trash-tests"
       - name: Build test app
         run: |
           set -euo pipefail

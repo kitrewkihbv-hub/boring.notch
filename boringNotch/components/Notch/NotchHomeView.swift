@@ -657,10 +657,11 @@ struct DynamicIslandSurface: View {
             return .battery
         }
         if coordinator.expandingView.show && coordinator.expandingView.type == .download { return .download }
+        // An active timer remains visible even when media is playing.
+        if timer.hasTimer && !vm.hideOnClosed { return .timer }
         let musicPeek = (coordinator.sneakPeek.show && coordinator.sneakPeek.type == .music)
             || (coordinator.expandingView.show && coordinator.expandingView.type == .music)
         if !vm.hideOnClosed && ((coordinator.musicLiveActivityEnabled && (music.isPlaying || !music.isPlayerIdle)) || musicPeek) { return .music }
-        if timer.hasTimer && !vm.hideOnClosed { return .timer }
         if showFace && !vm.hideOnClosed { return .face }
         return .idle
     }
@@ -668,7 +669,14 @@ struct DynamicIslandSurface: View {
     private var topInset: CGFloat { dynamicIslandTopInset(screenUUID: vm.screenUUID) }
     private var openScale: CGFloat { dynamicIslandExpandedScale(screenUUID: vm.screenUUID) }
     private var expanded: Bool { vm.notchState == .open }
-    private var isVisible: Bool { expanded || isHovering || mode != .idle }
+    private var isVisible: Bool {
+        if expanded || isHovering { return true }
+        // Media alone behaves like the idle pill; alerts and timers remain visible.
+        switch mode {
+        case .idle, .music: return false
+        case .timer, .battery, .hud, .download, .face: return true
+        }
+    }
     private var islandHeight: CGFloat { expanded ? 186 * openScale : 37 }
     private var islandWidth: CGFloat {
         if expanded { return 396 * openScale }
