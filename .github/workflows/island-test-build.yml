@@ -11,7 +11,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    # macOS 15 runners have recently failed to acquire; use the available
+    # macOS 26 runner while retaining the project deployment target.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
