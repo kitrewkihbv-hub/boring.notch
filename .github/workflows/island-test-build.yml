@@ -50,14 +50,22 @@ jobs:
           build_status=${PIPESTATUS[0]}
           set -e
           if [ "$build_status" -ne 0 ]; then
-            grep -E 'error:|undefined symbol|Undefined symbols|BUILD FAILED|error generated|fatal error' "$RUNNER_TEMP/island-build.log" | head -30 | while IFS= read -r line; do
-              echo "::error title=Xcode build failure::$line"
+            echo "::error title=Xcode exit status::xcodebuild exited with status $build_status"
+            tail -25 "$RUNNER_TEMP/island-build.log" | cut -c1-1500 | while IFS= read -r line; do
+              echo "::error title=Xcode output::$line"
             done || true
             exit "$build_status"
           fi
           BINARY="$RUNNER_TEMP/derived/Build/Products/Release/Boring Notch.app/Contents/MacOS/Boring Notch"
-          lipo -verify_arch arm64 x86_64 "$BINARY"
+          if [ ! -f "$BINARY" ]; then
+            echo "::error::Expected app binary missing: $BINARY"
+            exit 1
+          fi
           echo "::notice title=App architectures::$(lipo -archs "$BINARY")"
+          if ! lipo -verify_arch arm64 x86_64 "$BINARY"; then
+            echo "::error::The app is not universal; expected arm64 and x86_64."
+            exit 1
+          fi
       - name: Launch smoke test
         run: |
           set -uo pipefail
