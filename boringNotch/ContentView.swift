@@ -51,6 +51,10 @@ struct ContentView: View {
 
     private let extendedHoverPadding: CGFloat = 30
     private let zeroHeightHoverPadding: CGFloat = 10
+    // A brief grace period bridges the gap between the screen edge and pill
+    // without the old one-second delay feeling like a stalled animation.
+    private let islandHoverExitDelay: Duration = .milliseconds(160)
+    private let islandCollapseDelay: Duration = .milliseconds(320)
 
     private var topCornerRadius: CGFloat {
        ((vm.notchState == .open) && Defaults[.cornerRadiusScaling])
@@ -637,7 +641,7 @@ struct ContentView: View {
         let pillArea = CGRect(x: screen.midX - 160, y: screen.maxY - inset - 37, width: 320, height: 37)
         if !hotArea.contains(location) && !pillArea.contains(location) {
             hoverTask = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: islandCollapseDelay)
                 guard !Task.isCancelled, vm.notchState == .closed else { return }
                 withAnimation(animationSpring) { isHovering = false }
             }
@@ -680,7 +684,7 @@ struct ContentView: View {
             }
         } else {
             hoverTask = Task {
-                try? await Task.sleep(for: .milliseconds(dynamicIslandStyle ? 1000 : 100))
+                try? await Task.sleep(for: dynamicIslandStyle ? islandHoverExitDelay : .milliseconds(100))
                 guard !Task.isCancelled else { return }
                 
                 await MainActor.run {

@@ -691,7 +691,7 @@ struct DynamicIslandSurface: View {
     }
     private var cornerRadius: CGFloat { expanded ? (cornerRadiusScaling ? 46 : 28) * openScale : 18.5 }
     private var hoverHeight: CGFloat { extendHoverArea ? 25 : 14 }
-    private var spring: Animation { reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.62, dampingFraction: 0.78) }
+    private var spring: Animation { reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.48, dampingFraction: 0.84) }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -707,7 +707,7 @@ struct DynamicIslandSurface: View {
         .contentShape(IslandHitShape(width: islandWidth, height: islandHeight, top: topInset, cornerRadius: cornerRadius, hoverHeight: hoverHeight, visible: isVisible))
         .animation(spring, value: vm.notchState)
         .animation(spring, value: mode)
-        .animation(isVisible ? spring : .easeIn(duration: 0.28), value: isVisible)
+        .animation(isVisible ? spring : .easeIn(duration: 0.18), value: isVisible)
         .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
             guard Defaults[.boringShelf], vm.notchState == .closed else { return false }
             vm.dropEvent = true
@@ -755,7 +755,7 @@ struct DynamicIslandSurface: View {
                 Image(nsImage: music.albumArt).resizable().aspectRatio(contentMode: .fill)
                     .frame(width: 27, height: 27).clipShape(RoundedRectangle(cornerRadius: 8))
                     .accessibilityHidden(true)
-                IslandMarqueeTitle(text: music.songTitle.isEmpty || music.songTitle == "I'm Handsome" ? "Now Playing" : music.songTitle)
+                IslandMarqueeTitle(text: music.songTitle.isEmpty || music.songTitle == "I'm Handsome" ? "Now Playing" : music.songTitle, isVisible: isVisible)
                     .frame(maxWidth: .infinity)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(compactRemaining(at: context.date))
@@ -763,7 +763,7 @@ struct DynamicIslandSurface: View {
                         .foregroundStyle(.white.opacity(0.55)).fixedSize()
                         .accessibilityLabel("Time remaining \(compactRemaining(at: context.date))")
                 }
-                IslandEqualizer(isPlaying: music.isPlaying, color: coloredSpectrogram ? Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6) : .white)
+                IslandEqualizer(isPlaying: music.isPlaying && isVisible, color: coloredSpectrogram ? Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6) : .white)
             }.padding(.leading, 6).padding(.trailing, 12)
         case .timer:
             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -848,13 +848,14 @@ private struct IslandTitleWidthKey: PreferenceKey {
 private struct IslandMarqueeTitle: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let text: String
+    let isVisible: Bool
     @State private var textWidth: CGFloat = 0
     @State private var started = Date()
     private let gap: CGFloat = 24
 
     var body: some View {
         GeometryReader { geometry in
-            let scrolling = textWidth > geometry.size.width && !reduceMotion
+            let scrolling = textWidth > geometry.size.width && !reduceMotion && isVisible
             TimelineView(.animation(minimumInterval: 0.05, paused: !scrolling)) { context in
                 // Pause at the start so the title is readable before it scrolls.
                 let elapsed = max(0, context.date.timeIntervalSince(started) - 1.5)
