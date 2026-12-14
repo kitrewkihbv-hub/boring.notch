@@ -50,21 +50,29 @@ struct IslandSystemPage: View {
     }
 
     private func appRow(_ app: NSRunningApplication) -> some View {
-        HStack(spacing: 7) {
-            if let icon = app.icon {
-                Image(nsImage: icon).resizable().frame(width: 22, height: 22)
-            } else {
-                Image(systemName: "app").frame(width: 22, height: 22)
+        Button { openActivityMonitor() } label: {
+            HStack(spacing: 7) {
+                if let icon = app.icon {
+                    Image(nsImage: icon).resizable().frame(width: 22, height: 22)
+                } else {
+                    Image(systemName: "app").frame(width: 22, height: 22)
+                }
+                Text(app.localizedName ?? "App")
+                    .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 0)
+                Text("PID \(app.processIdentifier)")
+                    .font(.system(size: 9, design: .monospaced)).foregroundStyle(.gray)
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 11)).foregroundStyle(.gray)
             }
-            Text(app.localizedName ?? "App")
-                .font(.system(size: 11, weight: .medium)).lineLimit(1)
-            Spacer(minLength: 0)
-            Button("Force Quit") { confirmForceQuit(app) }
-                .font(.system(size: 10)).buttonStyle(.bordered)
-                .help("Force quit \(app.localizedName ?? "this app")")
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 6).padding(.vertical, 3)
-        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .buttonStyle(.plain)
+        .help("Open Activity Monitor; search for \(app.localizedName ?? "this app") or PID \(app.processIdentifier)")
+        .accessibilityLabel("Open Activity Monitor for \(app.localizedName ?? "app"), PID \(app.processIdentifier)")
     }
 
     private func refreshApps() {
@@ -74,31 +82,6 @@ struct IslandSystemPage: View {
                 && $0.bundleIdentifier != "com.apple.finder"
                 && !($0.localizedName ?? "").isEmpty
         }.sorted { ($0.localizedName ?? "").localizedCaseInsensitiveCompare($1.localizedName ?? "") == .orderedAscending }
-    }
-
-    private func confirmForceQuit(_ app: NSRunningApplication) {
-        let name = app.localizedName ?? "this app"
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Force quit \(name)?"
-        alert.informativeText = "Unsaved changes in this app may be lost."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Force Quit")
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        // Recheck the exact app instance: it may have exited while the dialog was open.
-        guard !app.isTerminated, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              app.bundleIdentifier != "com.apple.finder" else { refreshApps(); return }
-        guard app.forceTerminate() else {
-            showFailure("Couldn't force quit \(name). macOS may restrict this action. Use Activity Monitor or the Apple menu's Force Quit instead.")
-            return
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            refreshApps()
-            if !app.isTerminated {
-                showFailure("The request was sent, but \(name) is still running. macOS or the app may have blocked it. Try Activity Monitor or the Apple menu's Force Quit.")
-            }
-        }
     }
 
     private func confirmPower(restart: Bool) {
@@ -125,7 +108,16 @@ struct IslandSystemPage: View {
     }
 
     private func openActivityMonitor() {
-        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
+        let url = URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
+            if error != nil {
+                DispatchQueue.main.async {
+                    showFailure("Couldn't open Activity Monitor. You can open it from Applications → Utilities or with Spotlight.")
+                }
+            }
+        }
     }
 
     private func showFailure(_ message: String) {
