@@ -1218,7 +1218,7 @@ struct DynamicIslandHomeView: View {
     @State private var customHours = 0
     @State private var customMinutes = 5
     @State private var customSeconds = 0
-    private enum Page: String { case music, home, shelf, calendar, mirror }
+    private enum Page: String { case music, home, shelf, calendar, mirror, system }
     private var hasMedia: Bool {
         // A paused track remains controllable after the compact activity goes idle.
         music.isPlaying || (!music.songTitle.isEmpty && music.songTitle != "I'm Handsome")
@@ -1244,6 +1244,8 @@ struct DynamicIslandHomeView: View {
                     calendarPage.transition(islandContentTransition)
                 case .mirror:
                     mirrorPage.transition(islandContentTransition)
+                case .system:
+                    IslandSystemPage().transition(islandContentTransition)
                 }
             }
             .padding(.horizontal, 24)
@@ -1604,6 +1606,7 @@ struct DynamicIslandHomeView: View {
                 if shelfEnabled { pageButton(.shelf, label: "Shelf") }
                 if showCalendar { pageButton(.calendar, label: "Calendar and reminders") }
                 if showMirror && webcam.cameraAvailable { pageButton(.mirror, label: "Mirror") }
+                pageButton(.system, label: "System and running apps")
             }
             HStack {
                 if shelfEnabled {

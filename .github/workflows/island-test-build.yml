@@ -59,6 +59,12 @@ jobs:
             exit 1
           fi
           echo "::notice title=Test signing check::App sandbox and test-only library-validation entitlement are present."
+          if ! /usr/libexec/PlistBuddy -c 'Print :com.apple.security.temporary-exception.apple-events' "$RUNNER_TEMP/test-entitlements.plist" | grep -q 'com.apple.systemevents'; then
+            echo "::error::System Events Automation entitlement is missing."
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :NSAppleEventsUsageDescription' "$APP/Contents/Info.plist" | grep -qi 'shut down' || exit 1
+          echo "::notice title=System controls::Sandbox, System Events Automation entitlement and usage description verified. No power or force-quit actions were executed."
           "$APP/Contents/MacOS/Boring Notch" > "$RUNNER_TEMP/island-launch.log" 2>&1 &
           pid=$!
           sleep 20
