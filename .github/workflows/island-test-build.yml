@@ -43,9 +43,18 @@ jobs:
       - name: Build test app
         run: |
           set -euo pipefail
+          set +e
           xcodebuild -project boringNotch.xcodeproj -scheme boringNotch \
             -configuration Release -derivedDataPath "$RUNNER_TEMP/derived" \
-            -arch arm64 -arch x86_64 CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+            -arch arm64 -arch x86_64 CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build 2>&1 | tee "$RUNNER_TEMP/island-build.log"
+          build_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$build_status" -ne 0 ]; then
+            grep -E 'error:|undefined symbol|Undefined symbols|BUILD FAILED|error generated|fatal error' "$RUNNER_TEMP/island-build.log" | head -30 | while IFS= read -r line; do
+              echo "::error title=Xcode build failure::$line"
+            done || true
+            exit "$build_status"
+          fi
           BINARY="$RUNNER_TEMP/derived/Build/Products/Release/Boring Notch.app/Contents/MacOS/Boring Notch"
           lipo -verify_arch arm64 x86_64 "$BINARY"
           echo "::notice title=App architectures::$(lipo -archs "$BINARY")"
