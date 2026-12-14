@@ -11,9 +11,9 @@ permissions:
 
 jobs:
   build:
-    # macOS 15 runners have recently failed to acquire; use the available
-    # macOS 26 runner while retaining the project deployment target.
-    runs-on: macos-26
+    # Build universal binaries on an Intel runner when ARM runners are busy.
+    # The separate newer-macos-launch-check still exercises the ARM build.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -45,7 +45,10 @@ jobs:
           set -euo pipefail
           xcodebuild -project boringNotch.xcodeproj -scheme boringNotch \
             -configuration Release -derivedDataPath "$RUNNER_TEMP/derived" \
-            CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+            -arch arm64 -arch x86_64 CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+          BINARY="$RUNNER_TEMP/derived/Build/Products/Release/Boring Notch.app/Contents/MacOS/Boring Notch"
+          lipo -verify_arch arm64 x86_64 "$BINARY"
+          echo "::notice title=App architectures::$(lipo -archs "$BINARY")"
       - name: Launch smoke test
         run: |
           set -uo pipefail
