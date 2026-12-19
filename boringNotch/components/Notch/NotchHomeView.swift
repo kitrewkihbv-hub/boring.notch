@@ -557,7 +557,7 @@ struct CustomSlider: View {
                     .frame(width: filledTrackWidth, height: height)
             }
             .cornerRadius(height / 2)
-            .frame(height: 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -565,6 +565,7 @@ struct CustomSlider: View {
                         withAnimation {
                             dragging = true
                         }
+                        guard width > 0 else { return }
                         let newValue = range.lowerBound + Double(gesture.location.x / width) * rangeSpan
                         value = min(max(newValue, range.lowerBound), range.upperBound)
                         onDragChange?(value)
@@ -1213,6 +1214,7 @@ struct DynamicIslandHomeView: View {
     @Default(.settingsIconInNotch) private var showSettingsIcon
     @State private var page: Page = .music
     @State private var seekValue: Double = 0
+    @State private var pendingSeek: PendingMediaSeek?
     @State private var dragging = false
     @State private var lastDragged = Date.distantPast
     @State private var editingCustomTimer = false
@@ -1394,24 +1396,41 @@ struct DynamicIslandHomeView: View {
                 IslandEqualizer(isPlaying: music.isPlaying, color: coloredSpectrogram ? Color(nsColor: music.avgColor).ensureMinimumBrightness(factor: 0.6) : .white)
             }
             TimelineView(.animation(minimumInterval: 0.25)) { context in
-                let position = dragging ? seekValue : music.estimatedPlaybackPosition(at: context.date)
-                VStack(spacing: 4) {
+                let actualPosition = music.estimatedPlaybackPosition(at: context.date)
+                let isWaiting = pendingSeek?.shouldWait(at: context.date, actualPosition: actualPosition, duration: music.songDuration) ?? false
+                let pendingPosition = pendingSeek?.displayedPosition(at: context.date, duration: music.songDuration) ?? actualPosition
+                let position = dragging ? seekValue : (isWaiting ? pendingPosition : actualPosition)
+                VStack(spacing: 1) {
                     CustomSlider(value: $seekValue, range: 0...max(0, music.songDuration), color: islandSliderColor,
                                  dragging: $dragging, lastDragged: $lastDragged,
-                                 onValueChange: { music.seek(to: $0) })
-                        .frame(height: 8)
+                                 onValueChange: { target in
+                                     pendingSeek = PendingMediaSeek(position: target, started: Date(), wasPlaying: music.isPlaying, playbackRate: music.playbackRate)
+                                     music.seek(to: target)
+                                 })
+                        .frame(height: 16)
                         .disabled(music.songDuration <= 0)
+                        .help("Click or drag to seek")
                     HStack {
                         Text(formatTime(position))
+                        Spacer()
+                        if isWaiting { Text("Seeking…").accessibilityLabel("Waiting for playback position") }
                         Spacer()
                         Text("-" + formatTime(max(0, music.songDuration - position)))
                     }.font(.system(size: 11, weight: .medium)).foregroundStyle(.gray)
                 }
+                .onAppear { seekValue = actualPosition }
                 .onChange(of: context.date) { _, date in
-                    if !dragging && date.timeIntervalSince(lastDragged) > 1 {
-                        seekValue = music.estimatedPlaybackPosition(at: date)
+                    guard !dragging else { return }
+                    let actual = music.estimatedPlaybackPosition(at: date)
+                    if let pending = pendingSeek, pending.shouldWait(at: date, actualPosition: actual, duration: music.songDuration) {
+                        seekValue = pending.displayedPosition(at: date, duration: music.songDuration)
+                    } else {
+                        pendingSeek = nil
+                        seekValue = actual
                     }
                 }
+                .onChange(of: music.songTitle) { _, _ in pendingSeek = nil }
+                .onChange(of: music.bundleIdentifier) { _, _ in pendingSeek = nil }
             }
             HStack(spacing: 0) {
                 ForEach(0..<MusicControlButton.maxSlotCount, id: \.self) { index in

@@ -62,3 +62,47 @@ final class MediaRemoteCommandRunner {
         }
     }
 }
+
+/// Keep a requested position visible briefly while waiting for the player to
+/// report it; never treat a sent command as proof that the player accepted it.
+struct PendingMediaSeek {
+    let position: TimeInterval
+    let started: Date
+    let wasPlaying: Bool
+    let playbackRate: Double
+
+    func displayedPosition(at now: Date, duration: TimeInterval) -> TimeInterval {
+        let elapsed = max(0, now.timeIntervalSince(started))
+        let advance = wasPlaying && playbackRate.isFinite ? elapsed * max(0, playbackRate) : 0
+        return min(max(0, position + advance), max(0, duration))
+    }
+
+    func shouldWait(at now: Date, actualPosition: TimeInterval, duration: TimeInterval) -> Bool {
+        let elapsed = now.timeIntervalSince(started)
+        guard elapsed >= 0 && elapsed < 3 else { return false }
+        return abs(actualPosition - displayedPosition(at: now, duration: duration)) > 2
+    }
+}
+
+/// MediaRemote sends partial updates. An elapsed value is only meaningful with
+/// its own timestamp; a timestamp-only diff must not reset an older position.
+struct MediaTimelineSample {
+    let position: TimeInterval
+    let timestamp: Date
+
+    static func merge(previous: MediaTimelineSample, previousPlaying: Bool, previousRate: Double,
+                      elapsed: TimeInterval?, timestamp: Date?, playing: Bool?, isDiff: Bool,
+                      receivedAt: Date) -> MediaTimelineSample {
+        if let elapsed, elapsed.isFinite, elapsed >= 0 {
+            return MediaTimelineSample(position: elapsed, timestamp: timestamp ?? receivedAt)
+        }
+        guard isDiff else { return MediaTimelineSample(position: 0, timestamp: timestamp ?? receivedAt) }
+        if let playing, playing != previousPlaying {
+            let delta = max(0, receivedAt.timeIntervalSince(previous.timestamp))
+            let rate = previousRate.isFinite ? max(0, previousRate) : 0
+            let current = previous.position + (previousPlaying ? delta * rate : 0)
+            return MediaTimelineSample(position: current, timestamp: receivedAt)
+        }
+        return previous
+    }
+}

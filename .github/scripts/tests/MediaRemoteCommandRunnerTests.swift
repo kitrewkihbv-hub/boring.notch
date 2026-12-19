@@ -22,6 +22,30 @@ struct MediaRemoteCommandRunnerTests {
         expect(.seek(Double.greatestFiniteMagnitude), nil)
         expect(.shuffle(4), nil)
 
+        let start = Date(timeIntervalSince1970: 1_000)
+        let pending = PendingMediaSeek(position: 90, started: start, wasPlaying: true, playbackRate: 1)
+        precondition(pending.shouldWait(at: start.addingTimeInterval(1), actualPosition: 10, duration: 120))
+        precondition(!pending.shouldWait(at: start.addingTimeInterval(1), actualPosition: 91, duration: 120))
+        precondition(!pending.shouldWait(at: start.addingTimeInterval(3), actualPosition: 12, duration: 120))
+        precondition(pending.displayedPosition(at: start.addingTimeInterval(2), duration: 91) == 91)
+        let paused = PendingMediaSeek(position: 20, started: start, wasPlaying: false, playbackRate: 1)
+        precondition(paused.displayedPosition(at: start.addingTimeInterval(2), duration: 100) == 20)
+
+        let original = MediaTimelineSample(position: 20, timestamp: start)
+        let receive = start.addingTimeInterval(10)
+        let seekWithoutTimestamp = MediaTimelineSample.merge(previous: original, previousPlaying: true, previousRate: 1,
+            elapsed: 90, timestamp: nil, playing: nil, isDiff: true, receivedAt: receive)
+        precondition(seekWithoutTimestamp.position == 90 && seekWithoutTimestamp.timestamp == receive)
+        let timestampOnly = MediaTimelineSample.merge(previous: original, previousPlaying: true, previousRate: 1,
+            elapsed: nil, timestamp: receive, playing: nil, isDiff: true, receivedAt: receive)
+        precondition(timestampOnly.position == 20 && timestampOnly.timestamp == start)
+        let pause = MediaTimelineSample.merge(previous: original, previousPlaying: true, previousRate: 1,
+            elapsed: nil, timestamp: nil, playing: false, isDiff: true, receivedAt: receive)
+        precondition(pause.position == 30 && pause.timestamp == receive)
+        let resume = MediaTimelineSample.merge(previous: pause, previousPlaying: false, previousRate: 1,
+            elapsed: nil, timestamp: nil, playing: true, isDiff: true, receivedAt: receive.addingTimeInterval(5))
+        precondition(resume.position == 30 && resume.timestamp == receive.addingTimeInterval(5))
+
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("island media commands \(UUID().uuidString)")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
