@@ -40,6 +40,22 @@ jobs:
             boringNotch/components/Shelf/Services/ShelfActionService.swift \
             .github/scripts/tests/ShelfTrashTests.swift -o "$RUNNER_TEMP/shelf-trash-tests"
           "$RUNNER_TEMP/shelf-trash-tests"
+      - name: Rebuild and test fixed MediaRemote adapter
+        run: |
+          set -euo pipefail
+          src=mediaremote-adapter/upstream
+          xcrun clang -fobjc-arc -I "$src/src" -I "$src/include" \
+            "$src/src/adapter/seek.m" .github/scripts/tests/MediaRemoteAdapterSeekTests.m \
+            -framework Foundation -framework AppKit -o "$RUNNER_TEMP/adapter-seek-tests"
+          "$RUNNER_TEMP/adapter-seek-tests"
+          MEDIAREMOTE_ADAPTER_BUILD_DIR="$RUNNER_TEMP/adapter-build" mediaremote-adapter/rebuild.sh
+          lipo mediaremote-adapter/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter -verify_arch arm64
+          lipo mediaremote-adapter/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter -verify_arch x86_64
+          strings mediaremote-adapter/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter > "$RUNNER_TEMP/adapter-strings.txt"
+          if grep -q 'Failed to seek to' "$RUNNER_TEMP/adapter-strings.txt"; then
+            echo '::error::Stale adapter without the seek fix was built.'
+            exit 1
+          fi
       - name: Build test app
         run: |
           set -euo pipefail
