@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Commands use the same system-hosted adapter as the Now Playing metadata
 /// stream. A successful exit means the command was sent, not that the media app
@@ -22,6 +23,43 @@ enum MediaRemoteCommand {
             guard seconds.isFinite, seconds >= 0, seconds < Double(Int64.max) / 1_000_000 else { return nil }
             return prefix + ["seek", String(Int64((seconds * 1_000_000).rounded()))]
         }
+    }
+}
+
+/// Seeking from the long-running app avoids losing asynchronous requests when
+/// a short-lived adapter exits. This private API may not work on every macOS
+/// version; resolving and calling it does not prove that the player acted.
+final class DirectMediaRemoteSeek {
+    typealias Setter = @convention(c) (Double) -> Void
+    private let handle: UnsafeMutableRawPointer?
+    private let setter: Setter
+
+    init?() {
+        let path = "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote"
+        guard let handle = dlopen(path, RTLD_LAZY | RTLD_LOCAL) else { return nil }
+        guard let symbol = dlsym(handle, "MRMediaRemoteSetElapsedTime") else {
+            dlclose(handle)
+            return nil
+        }
+        self.handle = handle
+        self.setter = unsafeBitCast(symbol, to: Setter.self)
+    }
+
+    // Inject a fake function in tests; no system player is changed.
+    init(setter: @escaping Setter) {
+        self.handle = nil
+        self.setter = setter
+    }
+
+    @discardableResult
+    func send(_ position: TimeInterval) -> Bool {
+        guard position.isFinite && position >= 0 else { return false }
+        setter(position)
+        return true
+    }
+
+    deinit {
+        if let handle { dlclose(handle) }
     }
 }
 

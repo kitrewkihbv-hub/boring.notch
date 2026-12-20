@@ -58,9 +58,11 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     private var lastMusicItem:
         (title: String, artist: String, album: String, duration: TimeInterval, artworkData: Data?)?
 
-    // Metadata and commands both go through the system-hosted adapter. The
-    // app process itself may not be entitled to issue MediaRemote commands.
+    // Metadata and transport commands use the system-hosted adapter. Seeking
+    // uses the long-running app process first, with the adapter as a fallback
+    // if the private seek symbol is unavailable.
     private let commandRunner: MediaRemoteCommandRunner
+    private let directSeek = DirectMediaRemoteSeek()
     private var process: Process?
     private var pipeHandler: JSONLinesPipeHandler?
     private var streamTask: Task<Void, Never>?
@@ -104,7 +106,12 @@ final class NowPlayingController: ObservableObject, MediaControllerProtocol {
     func togglePlay() async { await send(.togglePlay) }
     func nextTrack() async { await send(.next) }
     func previousTrack() async { await send(.previous) }
-    func seek(to time: Double) async { await send(.seek(time)) }
+    func seek(to time: Double) async {
+        guard time.isFinite && time >= 0 else { return }
+        if directSeek?.send(time) != true {
+            await send(.seek(time))
+        }
+    }
     func isActive() -> Bool { true }
 
     func toggleShuffle() async {

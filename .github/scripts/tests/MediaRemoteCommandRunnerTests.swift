@@ -1,5 +1,7 @@
 import Foundation
 
+private var capturedDirectSeek: Double = -1
+
 @main
 struct MediaRemoteCommandRunnerTests {
     static func main() async throws {
@@ -45,6 +47,13 @@ struct MediaRemoteCommandRunnerTests {
         let resume = MediaTimelineSample.merge(previous: pause, previousPlaying: false, previousRate: 1,
             elapsed: nil, timestamp: nil, playing: true, isDiff: true, receivedAt: receive.addingTimeInterval(5))
         precondition(resume.position == 30 && resume.timestamp == receive.addingTimeInterval(5))
+
+        let fakeSetter: DirectMediaRemoteSeek.Setter = { position in capturedDirectSeek = position }
+        let directSeek = DirectMediaRemoteSeek(setter: fakeSetter)
+        precondition(directSeek.send(12.5) && capturedDirectSeek == 12.5)
+        precondition(!directSeek.send(-1) && capturedDirectSeek == 12.5)
+        precondition(!directSeek.send(.nan) && capturedDirectSeek == 12.5)
+        precondition(!directSeek.send(.infinity) && capturedDirectSeek == 12.5)
 
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("island media commands \(UUID().uuidString)")
